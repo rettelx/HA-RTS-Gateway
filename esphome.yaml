@@ -1,5 +1,5 @@
 # =============================================================================
-# RTS Gateway - ESP32 + CC1101 (ESPHome 2026.10+)
+# RTS Gateway - ESP32 + CC1101 (ESPHome 2026.10+, Home Assistant 2026.12+)
 #
 # TX: HA sends the RTS timings through the native `radio_frequency` entity
 #     (ir_rf_proxy) -> remote_transmitter bit-bangs the GDO0 pin and the
@@ -143,11 +143,12 @@ radio_frequency:
     name: "Radio 433.42 MHz"
     frequency: 433420000
     remote_transmitter_id: rts_tx
-  # Native RF receiver entity for Home Assistant 2026.12+ (radio_frequency
-  # device_class "receiver"): with remote_receiver_id, the proxy forwards
-  # every captured raw burst to HA (state = last reception time).
-  # Reception is non-blocking, so the local rts_gateway decoder above keeps
-  # working in parallel. HA < 2026.12 silently ignores the receive events.
+  # Native RF receiver entity (radio_frequency device_class "receiver").
+  # WARNING: requires Home Assistant 2026.12+ — older versions silently
+  # ignore the receive events and no receiver entity is ever created.
+  # With remote_receiver_id, the proxy forwards every captured raw burst
+  # to HA (state = last reception time). Reception is non-blocking, so the
+  # local rts_gateway decoder above keeps working in parallel.
   - platform: ir_rf_proxy
     id: rts_radio_rx
     name: "Radio 433.42 MHz RX"

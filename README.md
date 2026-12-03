@@ -32,6 +32,19 @@ Everything else is implemented from the protocol documentation but has **not bee
 
 ---
 
+## ⚠️ Requirements
+
+> **Home Assistant 2026.12 or newer is required** (declared in `hacs.json`
+> and `manifest.json`): the gateway exposes a native `radio_frequency`
+> **receiver** entity, which only exists since HA 2026.12. On older
+> versions the receive events are silently dropped and no receiver entity
+> ever appears.
+>
+> **ESPHome 2026.10 or newer** for the gateway firmware, with the CC1101
+> wired on two pins (GDO0 = TX, GDO2 = RX — see `esphome.yaml`).
+
+---
+
 ## ✅ Features
 
 ### 🪟 Covers
@@ -114,8 +127,10 @@ yours works, open a pull request: contributions welcome!
    git; OTA updates are protected by the API key).
 2. Flash the ESP32 with `esphome.yaml`, keeping `esphome_components/`
    next to the YAML (local RTS decoding component).
-3. Once the gateway is connected, its `radio_frequency.*` entity appears
-   in Home Assistant ("RTS Gateway" device).
+3. Once the gateway is connected, its `radio_frequency.*` entities appear
+   in Home Assistant ("RTS Gateway" device): the **transmitter**
+   ("Radio 433.42 MHz") and, on HA 2026.12+, the **receiver**
+   ("Radio 433.42 MHz RX", state = time of the last received frame).
 
 #### No ESP32-S3-Zero? Any ESP32 board can be used
 
@@ -168,7 +183,7 @@ Notes:
 
 ### 3️⃣ Configure the integration
 
-1. In Home Assistant **2026.10 or newer**, go to
+1. In Home Assistant **2026.12 or newer**, go to
    **Settings → Devices & Services → Add integration**
 2. Search for **RTS Gateway**
 3. Select the transmitter, then add your devices
@@ -349,8 +364,8 @@ Every decoded frame also fires a `rts_gateway_frame` event with
 ## 🔎 Troubleshooting
 
 - **The shutter does not respond**: check that the gateway's
-  `radio_frequency` entity is available; look at the ESPHome logs
-  (`rts_gateway`) and the integration diagnostics.
+  `radio_frequency` entities (transmitter and receiver) are available;
+  look at the ESPHome logs (`rts_gateway`) and the integration diagnostics.
 - **The state no longer follows the physical remote**: check that RX is
   enabled (General settings) and the address is linked; use the
   *Link a physical remote* assistant.
@@ -403,8 +418,9 @@ radio_frequency.radio_433_42_mhz entity (created by the esphome integration)
    v
 ESP32: ir_rf_proxy -> remote_transmitter -> GPIO3 == GDO0 (CC1101, TX ASK)
                                                             ──> 433.42 MHz
-ESP32: CC1101 (RX OOK) -> GDO2 -> remote_receiver -> rts_gateway component
-        -> HA event esphome.rts_gateway_rx -> covers update
+ESP32: CC1101 (RX OOK) -> GDO2 -> remote_receiver
+        ├─> rts_gateway component -> HA event esphome.rts_gateway_rx -> covers update
+        └─> ir_rf_proxy (rts_radio_rx) -> HA radio_frequency receiver entity (HA 2026.12+)
 ```
 
 Frame encoding (checksum, obfuscation, Manchester, repeats) is handled by
