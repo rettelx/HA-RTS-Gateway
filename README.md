@@ -426,7 +426,7 @@ radio_frequency.radio_433_42_mhz entity (created by the esphome integration)
    v
 ESP32: ir_rf_proxy -> remote_transmitter -> GPIO3 == GDO0 (CC1101, TX ASK)
                                                             ──> 433.42 MHz
-ESP32: CC1101 (RX OOK) -> GDO2 -> remote_receiver -> ir_rf_proxy (rts_radio_rx)
+ESP32: CC1101 (RX OOK) -> GDO2 -> remote_receiver (rx) -> ir_rf_proxy (rf_rx)
         -> HA radio_frequency receiver entity (HA 2026.12+) -> raw timings
            -> rts_gateway integration: decode_timings (Python) -> covers update
               + rts_gateway_frame event

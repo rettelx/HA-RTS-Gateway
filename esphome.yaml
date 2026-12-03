@@ -4,7 +4,10 @@
 # TX: HA -> radio_frequency entity (ir_rf_proxy) -> remote_transmitter bit-bangs
 #     GDO0 -> CC1101 modulates the 433.42 MHz OOK carrier.
 # RX: CC1101 -> GDO2 -> remote_receiver -> ir_rf_proxy receiver entity
-#     (rts_radio_rx) -> raw bursts to HA, decoded in Python by the integration.
+#     (rf_rx) -> raw bursts to HA, decoded in Python by the integration.
+#
+# IDs: radio = the CC1101 chip, tx/rx = the remote_* GPIO drivers,
+#      rf_tx/rf_rx = the radio_frequency entities exposed to HA.
 #
 # Wiring (two-pin): GDO0 -> ${pin_gdo0} (TX), GDO2 -> ${pin_gdo2} (RX).
 #
@@ -29,7 +32,7 @@ esphome:
   on_boot:
     priority: -100
     then:
-      - cc1101.begin_rx: cc1101_radio   # keep the CC1101 in permanent OOK RX
+      - cc1101.begin_rx: radio   # keep the CC1101 in permanent OOK RX
 
 wifi:
   ssid: !secret wifi_ssid
@@ -54,7 +57,7 @@ spi:
   mosi_pin: ${pin_mosi}
 
 cc1101:
-  id: cc1101_radio
+  id: radio
   cs_pin: ${pin_csn}
   # no gdo0_pin here — see the WARNING at the top
   frequency: 433.42MHz
@@ -64,22 +67,22 @@ cc1101:
 # TX: remote_transmitter bit-bangs GDO0; on_transmit/on_complete switch the
 # CC1101 between TX and RX around every burst.
 remote_transmitter:
-  - id: rts_tx
+  - id: tx
     pin: ${pin_gdo0}
     carrier_duty_percent: 100%   # required for RF transmission
     non_blocking: true
     on_transmit:
       then:
         - logger.log: "TX: switching CC1101 to transmit"
-        - cc1101.begin_tx: cc1101_radio
+        - cc1101.begin_tx: radio
     on_complete:
       then:
         - logger.log: "TX done, back to receive"
-        - cc1101.begin_rx: cc1101_radio
+        - cc1101.begin_rx: radio
 
 # RX: OOK baseband on GDO2. Uncomment `dump: raw` to log every captured burst.
 remote_receiver:
-  - id: rf_rx
+  - id: rx
     pin:
       number: ${pin_gdo2}
       mode: input
@@ -91,12 +94,12 @@ remote_receiver:
 # Receiver: HA 2026.12+ only — older versions silently drop receive events.
 radio_frequency:
   - platform: ir_rf_proxy
-    id: rts_radio
+    id: rf_tx
     name: "Radio 433.42 MHz"
     frequency: 433420000
-    remote_transmitter_id: rts_tx
+    remote_transmitter_id: tx
   - platform: ir_rf_proxy
-    id: rts_radio_rx
+    id: rf_rx
     name: "Radio 433.42 MHz RX"
     frequency: 433420000   # REQUIRED: HA filters receivers by range; 0 matches nothing
-    remote_receiver_id: rf_rx
+    remote_receiver_id: rx
