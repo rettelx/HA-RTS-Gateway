@@ -236,7 +236,9 @@ class FakeRF:
         self.subscriptions.setdefault(receiver_id, []).append(callback)
 
         def _unsub():
-            self.subscriptions[receiver_id].remove(callback)
+            cbs = self.subscriptions.get(receiver_id)
+            if cbs and callback in cbs:
+                cbs.remove(callback)
 
         return _unsub
 

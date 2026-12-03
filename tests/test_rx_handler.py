@@ -129,6 +129,41 @@ def test_receiver_appearing_later_gets_subscribed(hass, fake_rf):
     assert not fake_rf.subscriptions.get("radio_frequency.late_rx")
 
 
+def test_receiver_recreated_by_reload_gets_resubscribed(hass, fake_rf, no_rx_trackers):
+    """ESPHome entry reload: same entity_id, new entity object, no registry event."""
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
+    assert no_rx_trackers.state_tracks[-1][0] == ["radio_frequency.test_radio_rx"]
+
+    # The old entity object is destroyed (its callback set with it)...
+    fake_rf.subscriptions.clear()
+    # ...and the recreated entity writes its state: the handler resubscribes.
+    _, action = no_rx_trackers.state_tracks[-1]
+    action(
+        SimpleNamespace(
+            data={
+                "entity_id": "radio_frequency.test_radio_rx",
+                "new_state": SimpleNamespace(state="2026-12-03T00:00:00.000+00:00"),
+            }
+        )
+    )
+    assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
+    assert len(fake_rf.subscriptions["radio_frequency.test_radio_rx"]) == 1
+
+
+def test_resync_interval_fires(hass, fake_rf, no_rx_trackers):
+    """The periodic safety net re-syncs subscriptions."""
+    fake_rf.receivers = []
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    assert fake_rf.subscriptions == {}
+
+    fake_rf.receivers = ["radio_frequency.late_rx"]
+    no_rx_trackers.intervals[-1](None)
+    assert "radio_frequency.late_rx" in fake_rf.subscriptions
+
+
 def test_dispatch_matches_own_address(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
@@ -295,6 +330,7 @@ def test_frame_event_carries_bits_and_step(hass):
     assert events[0]["data"]["bits"] == 80
     assert events[0]["data"]["step"] == 42
     assert events[0]["data"]["command"] == "STEP_UP"
+    assert events[0]["data"]["command_code"] == 139  # 0x8B, as the C++ decoder reported
 
 
 # =============================================================================

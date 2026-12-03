@@ -10,14 +10,26 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import timedelta
 from functools import partial
 from typing import Any
 
 from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_registry import (
     EVENT_ENTITY_REGISTRY_UPDATED,
     EventEntityRegistryUpdatedData,
+)
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
 )
 
 from . import rf
@@ -34,6 +46,9 @@ _LOGGER = logging.getLogger(__name__)
 # How long a remotely seen address stays discoverable in the UI
 RECENT_FRAME_TTL_S = 120.0
 
+# Safety-net re-sync of the receiver subscriptions
+RESYNC_INTERVAL = timedelta(seconds=30)
+
 
 class SomfyRTSRxHandler:
     """Dispatches received RTS frames to cover entities."""
@@ -43,6 +58,8 @@ class SomfyRTSRxHandler:
         self._hass = hass
         self._unsubscribe: list[Any] = []
         self._subscriptions: dict[str, CALLBACK_TYPE] = {}
+        self._unsub_states: CALLBACK_TYPE | None = None
+        self._warned_no_receiver = False
         self._last_frames: dict[tuple[int, int], float] = {}
         self._press_counts: dict[tuple[int, int], int] = {}
         self._seen: dict[int, dict[str, Any]] = {}
@@ -51,15 +68,22 @@ class SomfyRTSRxHandler:
     def async_setup(self) -> None:
         """Subscribe to compatible RF receivers, now and as they appear.
 
-        A gateway that connects after Home Assistant started (or reconnects
-        and recreates its entities) must not be missed, so the entity
-        registry is watched and the receiver list re-synced on every change.
+        A gateway that connects after Home Assistant started must not be
+        missed, so subscriptions are re-synced on entity registry changes,
+        on state changes of known receivers (an ESPHome entry reload
+        recreates the entity objects with the same entity IDs and fires no
+        registry event) and periodically as a safety net.
         """
 
         self._sync_subscriptions()
         self._unsubscribe.append(
             self._hass.bus.async_listen(
                 EVENT_ENTITY_REGISTRY_UPDATED, self._handle_registry_updated
+            )
+        )
+        self._unsubscribe.append(
+            async_track_time_interval(
+                self._hass, self._handle_resync_interval, RESYNC_INTERVAL
             )
         )
 
@@ -69,7 +93,44 @@ class SomfyRTSRxHandler:
     ) -> None:
         """Re-sync receiver subscriptions when the entity registry changes."""
 
+        # The registry event fires before the new entity joins the
+        # radio_frequency component: sync now and once more, deferred.
         self._sync_subscriptions()
+        self._schedule_sync()
+
+    @callback
+    def _handle_resync_interval(self, now: Any) -> None:
+        """Periodic safety net for missed subscriptions."""
+
+        self._sync_subscriptions()
+
+    @callback
+    def _handle_receiver_state_change(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Resubscribe a receiver that (re)appeared.
+
+        An ESPHome entry reload destroys and recreates the entity objects
+        with the same entity IDs without any registry event; the state
+        written when the new entity is added is the only signal.
+        """
+
+        if event.data.get("new_state") is None:
+            return
+        entity_id = event.data["entity_id"]
+        old = self._subscriptions.pop(entity_id, None)
+        if old is not None:
+            old()
+        self._subscribe(entity_id)
+
+    def _schedule_sync(self) -> None:
+        """Defer a subscription sync to the next loop iteration if possible."""
+
+        loop = getattr(self._hass, "loop", None)
+        if loop is not None:
+            loop.call_soon(self._sync_subscriptions)
+        else:
+            self._sync_subscriptions()
 
     @callback
     def _sync_subscriptions(self) -> None:
@@ -81,20 +142,43 @@ class SomfyRTSRxHandler:
                 self._subscriptions.pop(receiver_id)()
         for receiver_id in current:
             if receiver_id not in self._subscriptions:
-                self._subscriptions[receiver_id] = rf.subscribe_receiver(
-                    self._hass,
-                    receiver_id,
-                    partial(self._handle_signal, receiver_id),
-                )
+                self._subscribe(receiver_id)
+        self._track_receiver_states()
         if current:
+            self._warned_no_receiver = False
             _LOGGER.debug(
                 "Listening for RF signals on receivers: %s", ", ".join(sorted(current))
             )
-        else:
+        elif not self._warned_no_receiver:
+            self._warned_no_receiver = True
             _LOGGER.warning(
                 "No compatible radio_frequency receiver found (needs HA 2026.12+ "
                 "and an ESPHome ir_rf_proxy entity with remote_receiver_id): "
                 "physical remote tracking is off until one appears"
+            )
+
+    def _subscribe(self, receiver_id: str) -> None:
+        """Subscribe to one receiver, tolerating registry races."""
+
+        try:
+            self._subscriptions[receiver_id] = rf.subscribe_receiver(
+                self._hass,
+                receiver_id,
+                partial(self._handle_signal, receiver_id),
+            )
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not subscribe to receiver %s: %s", receiver_id, err)
+
+    def _track_receiver_states(self) -> None:
+        """Watch state changes of the known receivers to catch reloads."""
+
+        if self._unsub_states is not None:
+            self._unsub_states()
+            self._unsub_states = None
+        entity_ids = sorted(self._subscriptions)
+        if entity_ids:
+            self._unsub_states = async_track_state_change_event(
+                self._hass, entity_ids, self._handle_receiver_state_change
             )
 
 
@@ -132,6 +216,9 @@ class SomfyRTSRxHandler:
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
+        if self._unsub_states is not None:
+            self._unsub_states()
+            self._unsub_states = None
         for unsubscribe in self._subscriptions.values():
             unsubscribe()
         self._subscriptions.clear()
