@@ -223,9 +223,32 @@ class FakeRF:
     def __init__(self) -> None:
         self.sent: list[dict[str, Any]] = []
         self.transmitters = ["radio_frequency.test_radio"]
+        self.receivers = ["radio_frequency.test_radio_rx"]
+        self.subscriptions: dict[str, list] = {}
 
     def get_transmitters(self, hass):
         return list(self.transmitters)
+
+    def get_receivers(self, hass):
+        return list(self.receivers)
+
+    def subscribe_receiver(self, hass, receiver_id, callback):
+        self.subscriptions.setdefault(receiver_id, []).append(callback)
+
+        def _unsub():
+            self.subscriptions[receiver_id].remove(callback)
+
+        return _unsub
+
+    def emit(self, timings, receiver_id="radio_frequency.test_radio_rx"):
+        """Deliver a raw RF burst to every subscribed signal callback."""
+        from homeassistant.components.radio_frequency.entity import (
+            RadioFrequencyReceivedSignal,
+        )
+
+        signal = RadioFrequencyReceivedSignal(timings=list(timings))
+        for cb in list(self.subscriptions.get(receiver_id, [])):
+            cb(signal)
 
     async def async_send_command(
         self,

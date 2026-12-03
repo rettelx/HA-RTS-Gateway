@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 
 from homeassistant.components.radio_frequency import (
     ModulationType,
+    RadioFrequencyReceivedSignal,
+    async_get_receivers,
     async_get_transmitters,
+    async_subscribe_receiver,
 )
 from homeassistant.components.radio_frequency import (
     async_send_command as rf_async_send_command,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from rf_protocols import RadioFrequencyCommand
 
@@ -49,6 +53,32 @@ def get_transmitters(hass: HomeAssistant) -> list[str]:
     except HomeAssistantError as err:
         _LOGGER.debug("No compatible RF transmitter: %s", err)
         return []
+
+
+@callback
+def get_receivers(hass: HomeAssistant) -> list[str]:
+    """Return entity IDs of receivers compatible with RTS.
+
+    ``async_get_receivers`` is a callback returning entity ID strings and
+    raises ``HomeAssistantError`` when the component is missing or no
+    receiver exists.
+
+    """
+    try:
+        return async_get_receivers(hass, RTS_FREQUENCY_HZ, ModulationType.OOK)
+    except HomeAssistantError as err:
+        _LOGGER.debug("No compatible RF receiver: %s", err)
+        return []
+
+
+@callback
+def subscribe_receiver(
+    hass: HomeAssistant,
+    receiver_id: str,
+    signal_callback: Callable[[RadioFrequencyReceivedSignal], None],
+) -> CALLBACK_TYPE:
+    """Subscribe to the raw RF signals received by a receiver entity."""
+    return async_subscribe_receiver(hass, receiver_id, signal_callback)
 
 
 def _build_command(

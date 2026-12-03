@@ -18,9 +18,6 @@ DOMAIN = "rts_gateway"
 # =============================================================================
 RTS_FREQUENCY_HZ = 433_420_000
 
-# HA event fired by the ESPHome rts_gateway component for received RTS frames
-RX_EVENT = "esphome.rts_gateway_rx"
-
 # =============================================================================
 # ENUMS
 # =============================================================================

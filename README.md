@@ -125,8 +125,8 @@ yours works, open a pull request: contributions welcome!
 1. Copy `secrets.yaml.example` to `secrets.yaml` and fill in
    `wifi_ssid`, `wifi_password`, `api_key` (the real file is ignored by
    git; OTA updates are protected by the API key).
-2. Flash the ESP32 with `esphome.yaml`, keeping `esphome_components/`
-   next to the YAML (local RTS decoding component).
+2. Flash the ESP32 with `esphome.yaml` (RTS decoding happens in Home
+   Assistant, no local ESPHome component needed).
 3. Once the gateway is connected, its `radio_frequency.*` entities appear
    in Home Assistant ("RTS Gateway" device): the **transmitter**
    ("Radio 433.42 MHz") and, on HA 2026.12+, the **receiver**
@@ -259,8 +259,9 @@ data:
   remote_address: "01234567"
 ```
 
-A remote's address can also be observed in the ESPHome logs
-(`RTS frame: address=...`) or in the `rts_gateway_frame` event.
+A remote's address can also be observed in the `rts_gateway_frame` event
+(raw bursts show up in the ESPHome logs with `dump: raw` on
+`remote_receiver`).
 
 ### Position drift
 
@@ -365,7 +366,7 @@ Every decoded frame also fires a `rts_gateway_frame` event with
 
 - **The shutter does not respond**: check that the gateway's
   `radio_frequency` entities (transmitter and receiver) are available;
-  look at the ESPHome logs (`rts_gateway`) and the integration diagnostics.
+  look at the ESPHome logs (`RfProxy`) and the `rts_gateway_frame` events.
 - **The state no longer follows the physical remote**: check that RX is
   enabled (General settings) and the address is linked; use the
   *Link a physical remote* assistant.
@@ -373,8 +374,9 @@ Every decoded frame also fires a `rts_gateway_frame` event with
   automation) and check the open/close travel times.
 - **A command stops working after using other software**: rolling codes
   desynchronized; re-pair the motor.
-- **Pairing fails**: the gateway must see the PROG frame in the ESPHome
-  logs; check the antenna and the CC1101 power supply.
+- **Pairing fails**: the gateway must see the PROG frame (a
+  `rts_gateway_frame` event with `command: PROG`); check the antenna and
+  the CC1101 power supply.
 
 ---
 
@@ -397,7 +399,7 @@ python -m venv .venv
 ```
 
 ```bash
-.venv/Scripts/python.exe -m pytest tests/ -q          # 324 tests
+.venv/Scripts/python.exe -m pytest tests/ -q          # 404 tests
 .venv/Scripts/python.exe -m mypy custom_components/rts_gateway   # strict
 .venv/Scripts/python.exe -m ruff check tests custom_components/rts_gateway
 ```
@@ -418,13 +420,16 @@ radio_frequency.radio_433_42_mhz entity (created by the esphome integration)
    v
 ESP32: ir_rf_proxy -> remote_transmitter -> GPIO3 == GDO0 (CC1101, TX ASK)
                                                             ──> 433.42 MHz
-ESP32: CC1101 (RX OOK) -> GDO2 -> remote_receiver
-        ├─> rts_gateway component -> HA event esphome.rts_gateway_rx -> covers update
-        └─> ir_rf_proxy (rts_radio_rx) -> HA radio_frequency receiver entity (HA 2026.12+)
+ESP32: CC1101 (RX OOK) -> GDO2 -> remote_receiver -> ir_rf_proxy (rts_radio_rx)
+        -> HA radio_frequency receiver entity (HA 2026.12+) -> raw timings
+           -> rts_gateway integration: decode_timings (Python) -> covers update
+              + rts_gateway_frame event
 ```
 
 Frame encoding (checksum, obfuscation, Manchester, repeats) is handled by
 the `rf-protocols` library of the native `radio_frequency` integration.
+Frame decoding (RX) runs in Python (`protocols/rts.py::decode_timings`),
+tested against the encoder output in `tests/test_rts_protocol.py`.
 Rolling codes are persisted in Home Assistant storage
 (`rts_gateway.rolling_codes`): they survive restarts — an absolute
 requirement not to unpair the motors.

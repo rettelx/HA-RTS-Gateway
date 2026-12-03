@@ -1,8 +1,9 @@
 # Development / test dependencies of the rts_gateway integration.
 # Install with: pip install -r requirements_test.txt
 # Pinned to the Home Assistant version the integration targets:
-# probatio (its validation library) only ships from 2026.10.
-homeassistant==2026.10.2
+# probatio (its validation library) only ships from 2026.10, and the
+# native radio_frequency receiver (async_subscribe_receiver) from 2026.12.
+homeassistant==2026.12.0
 probatio>=0.13
 # The integration imports rf-protocols directly (RTS frames) and through
 # the radio_frequency component; pip does not install component

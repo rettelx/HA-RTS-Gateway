@@ -301,6 +301,7 @@ class RTSFrame:
     command: SomfyCommand | None
     bits: int = FRAME_BITS
     step: int = 0
+    command_code: int = 0
 
 
 def _within(duration: int, expected: int, tolerance_pct: int) -> bool:
@@ -469,6 +470,14 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
 
         control = frame[1] >> 4
         command, step = _translate_control(control, frame, bits)
+        # Command byte as the old ESPHome decoder reported it: the raw
+        # control nibble, extended for 80-bit MY/Step frames.
+        command_code = control
+        if bits == FRAME_BITS_80:
+            if control == BUTTON_MY:
+                command_code |= (frame[8] & 0x0F) << 4
+            elif control == STEP_CTRL:
+                command_code |= (frame[8] & 0x08) << 4
         return RTSFrame(
             address=(frame[4] << 16) | (frame[5] << 8) | frame[6],
             control=control,
@@ -476,5 +485,6 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
             command=command,
             bits=bits,
             step=step,
+            command_code=command_code,
         )
     return None
