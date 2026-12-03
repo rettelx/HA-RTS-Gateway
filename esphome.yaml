@@ -143,3 +143,13 @@ radio_frequency:
     name: "Radio 433.42 MHz"
     frequency: 433420000
     remote_transmitter_id: rts_tx
+  # Native RF receiver entity for Home Assistant 2026.12+ (radio_frequency
+  # device_class "receiver"): with remote_receiver_id, the proxy forwards
+  # every captured raw burst to HA (state = last reception time).
+  # Reception is non-blocking, so the local rts_gateway decoder above keeps
+  # working in parallel. HA < 2026.12 silently ignores the receive events.
+  - platform: ir_rf_proxy
+    id: rts_radio_rx
+    name: "Radio 433.42 MHz RX"
+    frequency: 433420000
+    remote_receiver_id: rf_rx
