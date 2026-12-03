@@ -1,8 +1,8 @@
-"""RX handler for RTS frames received by ESPHome gateways.
+"""RX handler for RTS frames received through native RF receivers.
 
-The ESPHome ``rts_gateway`` external component decodes RTS frames on the
-gateway and fires the HA event ``esphome.rts_gateway_rx`` with the frame
-fields. A single global handler dispatches frames to every cover whose
+The gateway exposes a ``radio_frequency`` receiver entity (HA 2026.12+):
+every raw RF burst it captures is forwarded to Home Assistant, decoded here
+with ``protocols.decode_timings`` and dispatched to every cover whose
 address matches, including covers linked to a physical remote address.
 """
 
@@ -10,18 +10,20 @@ from __future__ import annotations
 
 import logging
 import time
+from functools import partial
 from typing import Any
 
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
+from homeassistant.core import HomeAssistant, callback
 
+from . import rf
 from .const import (
     DOMAIN,
     EVENT_FRAME,
     RX_DUPLICATE_TTL,
-    RX_EVENT,
     SomfyCommand,
 )
-from .protocols import BUTTON_TO_COMMAND
+from .protocols import decode_timings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,11 +44,20 @@ class SomfyRTSRxHandler:
 
     @callback
     def async_setup(self) -> None:
-        """Listen for RTS frames from any ESPHome gateway."""
-        self._unsubscribe.append(
-            self._hass.bus.async_listen(RX_EVENT, self._handle_event)
+        """Subscribe to the raw signals of every compatible RF receiver."""
+        receivers = rf.get_receivers(self._hass)
+        for receiver_id in receivers:
+            self._unsubscribe.append(
+                rf.subscribe_receiver(
+                    self._hass,
+                    receiver_id,
+                    partial(self._handle_signal, receiver_id),
+                )
+            )
+        _LOGGER.debug(
+            "Listening for RF signals on receivers: %s",
+            ", ".join(receivers) or "none",
         )
-        _LOGGER.debug("Listening for RTS frames on event %s", RX_EVENT)
 
     @callback
     def recent_addresses(
@@ -204,32 +215,20 @@ class SomfyRTSRxHandler:
         )
 
     @callback
-    def _handle_event(self, event: Event) -> None:
-        """Handle an incoming esphome.rts_gateway_rx event."""
-        data = event.data
-        try:
-            address = int(str(data["address"]))
-            command = int(str(data["command"]))
-            rolling_code = int(str(data["rolling_code"]))
-        except (KeyError, TypeError, ValueError) as err:
-            _LOGGER.debug("Ignoring malformed RTS event %s: %s", data, err)
-            return
+    def _handle_signal(
+        self, receiver_id: str, signal: RadioFrequencyReceivedSignal
+    ) -> None:
+        """Decode a raw RF burst and dispatch it when it is an RTS frame."""
 
-        device = data.get("device")
-        try:
-            step = int(str(data.get("step", 0)))
-        except (TypeError, ValueError):
-            step = 0
-        try:
-            bits = int(str(data.get("bits", 56)))
-        except (TypeError, ValueError):
-            bits = 56
+        frame = decode_timings(list(signal.timings))
+        if frame is None:
+            return
         self._dispatch(
-            address,
-            BUTTON_TO_COMMAND.get(command),
-            rolling_code,
-            device,
-            step,
-            bits,
-            command,
+            frame.address,
+            frame.command,
+            frame.rolling_code,
+            receiver_id,
+            frame.step,
+            frame.bits,
+            frame.command_code,
         )

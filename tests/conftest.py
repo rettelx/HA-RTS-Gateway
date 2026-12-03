@@ -94,6 +94,8 @@ def fake_rf(monkeypatch):
     fake = FakeRF()
     monkeypatch.setattr(rf, "async_send_command", fake.async_send_command)
     monkeypatch.setattr(rf, "get_transmitters", fake.get_transmitters)
+    monkeypatch.setattr(rf, "get_receivers", fake.get_receivers)
+    monkeypatch.setattr(rf, "subscribe_receiver", fake.subscribe_receiver)
     return fake
 
 
