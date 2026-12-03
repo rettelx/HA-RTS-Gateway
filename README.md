@@ -339,7 +339,8 @@ reacts on its own to an alarm, realign its position with `set_position`.
 | `send_step_command` | step with explicit size, 1-127 (80 bit) |
 
 Every decoded frame also fires a `rts_gateway_frame` event with
-`address`, `command`, `rolling_code`, `step`, `bits`, `device` and
+`address`, `command`, `rolling_code`, `step`, `bits`, `device` (the
+`radio_frequency` receiver entity ID that heard the frame) and
 `source` (`remote` or `gateway`).
 
 ---
