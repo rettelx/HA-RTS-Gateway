@@ -123,5 +123,8 @@ radio_frequency:
   - platform: ir_rf_proxy
     id: rts_radio_rx
     name: "Radio 433.42 MHz RX"
+    # frequency is REQUIRED: HA filters receivers by supported range and
+    # 0 (unspecified) matches nothing, so without it the receiver entity
+    # would never be subscribed to.
     frequency: 433420000
     remote_receiver_id: rf_rx

@@ -352,6 +352,11 @@ Every decoded frame also fires a `rts_gateway_frame` event with
   self-verify at the end stop, but anything in between drifts
   slowly with each interrupted or unheard press. Schedule a nightly
   `recalibrate` to re-anchor the estimate (see Position drift).
+- **Noisy 433 MHz band**: every raw burst the CC1101 captures (including
+  non-RTS noise from neighbors' devices) is forwarded to Home Assistant
+  and decoded there; bursts that fail the RTS sync/checksum are dropped
+  silently. On a very noisy band this adds event-loop work.
+
 - **A transmission can fail silently.** The ESPHome/CC1101 pair can
   accept a command and radiate nothing (see the wiring warning in
   `esphome.yaml`). The symptom: the integration logs the command,
