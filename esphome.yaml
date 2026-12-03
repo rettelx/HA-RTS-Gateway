@@ -1,31 +1,24 @@
 # =============================================================================
 # RTS Gateway - ESP32 + CC1101 (ESPHome 2026.10+, Home Assistant 2026.12+)
 #
-# TX: HA sends the RTS timings through the native `radio_frequency` entity
-#     (ir_rf_proxy) -> remote_transmitter bit-bangs the GDO0 pin and the
-#     CC1101 ("async serial" mode) modulates its 433.42 MHz carrier (OOK).
-# RX: the CC1101 demodulates OOK, GDO2 outputs the baseband signal and
-#     remote_receiver captures the timings; the ir_rf_proxy receiver entity
-#     (rts_radio_rx) forwards every raw burst to Home Assistant (2026.12+),
-#     where the rts_gateway integration decodes the RTS frames in Python.
+# TX: HA -> radio_frequency entity (ir_rf_proxy) -> remote_transmitter bit-bangs
+#     GDO0 -> CC1101 modulates the 433.42 MHz OOK carrier.
+# RX: CC1101 -> GDO2 -> remote_receiver -> ir_rf_proxy receiver entity
+#     (rts_radio_rx) -> raw bursts to HA, decoded in Python by the integration.
 #
-# Two-pin wiring (recommended by the cc1101 docs): GDO0 -> ${pin_gdo0}
-# for transmit, GDO2 -> ${pin_gdo2} for receive.
+# Wiring (two-pin): GDO0 -> ${pin_gdo0} (TX), GDO2 -> ${pin_gdo2} (RX).
 #
-# WARNING: the cc1101 component must NOT declare gdo0_pin on ESP32 in OOK:
-# its pin_mode() call breaks the RMT -> pad link and transmissions go out
-# silently, without any error (esphome/esphome#16876). Keep the GDO0 wire
-# connected: remote_transmitter/remote_receiver drive the pin through
-# allow_other_uses.
+# WARNING: do NOT declare gdo0_pin in the cc1101: block on ESP32/OOK — its
+# pin_mode() breaks the RMT -> pad link and transmissions fail SILENTLY
+# (esphome/esphome#16876). The GDO0 wire must stay connected.
 #
-# Board variant: change the board_package line below (see esphome_boards/).
+# Board variant: change board_package below (see esphome_boards/).
 # =============================================================================
 
 substitutions:
   name: rts-gateway
   friendly_name: RTS Gateway
-  # <<< Change this line to match your board >>>
-  board_package: esphome_boards/esp32-s3-zero.yaml
+  board_package: esphome_boards/esp32-s3-zero.yaml   # <<< change to match your board
 
 packages:
   board: !include ${board_package}
@@ -36,8 +29,7 @@ esphome:
   on_boot:
     priority: -100
     then:
-      # Keep the CC1101 in permanent OOK receive (GDO0 = baseband output)
-      - cc1101.begin_rx: cc1101_radio
+      - cc1101.begin_rx: cc1101_radio   # keep the CC1101 in permanent OOK RX
 
 wifi:
   ssid: !secret wifi_ssid
@@ -55,9 +47,7 @@ ota:
 
 logger:
 
-# =============================================================================
-# SPI + CC1101 (OOK 433.42 MHz - RTS is NOT 433.92 MHz)
-# =============================================================================
+# SPI + CC1101, OOK 433.42 MHz (RTS is NOT 433.92 MHz)
 spi:
   clk_pin: ${pin_sck}
   miso_pin: ${pin_miso}
@@ -66,65 +56,47 @@ spi:
 cc1101:
   id: cc1101_radio
   cs_pin: ${pin_csn}
-  # No gdo0_pin here: see the warning at the top of this file.
+  # no gdo0_pin here — see the WARNING at the top
   frequency: 433.42MHz
   modulation_type: ASK/OOK
   output_power: 11
 
-# =============================================================================
-# Transmit: remote_transmitter bit-bangs GDO0 (dedicated to TX), the CC1101
-# derives the OOK envelope from it in "async serial" TX mode.
-# =============================================================================
+# TX: remote_transmitter bit-bangs GDO0; on_transmit/on_complete switch the
+# CC1101 between TX and RX around every burst.
 remote_transmitter:
   - id: rts_tx
-    pin: ${pin_gdo0}   # dedicated TX pin (the receiver listens on GDO2)
+    pin: ${pin_gdo0}
     carrier_duty_percent: 100%   # required for RF transmission
     non_blocking: true
     on_transmit:
       then:
-        # Switch the CC1101 to TX before every transmission
         - logger.log: "TX: switching CC1101 to transmit"
         - cc1101.begin_tx: cc1101_radio
     on_complete:
       then:
-        # Back to receive after every transmission
         - logger.log: "TX done, back to receive"
         - cc1101.begin_rx: cc1101_radio
 
-# =============================================================================
-# Receive: OOK baseband from the CC1101 on GDO2 (two-pin wiring)
-# =============================================================================
+# RX: OOK baseband on GDO2. Uncomment `dump: raw` to log every captured burst.
 remote_receiver:
   - id: rf_rx
     pin:
       number: ${pin_gdo2}
       mode: input
     tolerance: 25%
-    # Uncomment to debug (logs every captured raw burst):
     # dump: raw
 
-# =============================================================================
-# radio_frequency entities exposed to Home Assistant (native transmitter
-# and receiver). Transmissions go through rts_tx: its on_transmit trigger
-# switches the CC1101 to TX (covers both the HA proxy and direct actions).
-# =============================================================================
+# Native radio_frequency entities for HA. Transmitter: used by the
+# rts_gateway integration (radio_frequency.async_send_command).
+# Receiver: HA 2026.12+ only — older versions silently drop receive events.
 radio_frequency:
   - platform: ir_rf_proxy
     id: rts_radio
     name: "Radio 433.42 MHz"
     frequency: 433420000
     remote_transmitter_id: rts_tx
-  # Native RF receiver entity (radio_frequency device_class "receiver").
-  # WARNING: requires Home Assistant 2026.12+ — older versions silently
-  # ignore the receive events and no receiver entity is ever created.
-  # With remote_receiver_id, the proxy forwards every captured raw burst
-  # to HA (state = last reception time); the rts_gateway integration
-  # decodes the RTS frames from these raw timings.
   - platform: ir_rf_proxy
     id: rts_radio_rx
     name: "Radio 433.42 MHz RX"
-    # frequency is REQUIRED: HA filters receivers by supported range and
-    # 0 (unspecified) matches nothing, so without it the receiver entity
-    # would never be subscribed to.
-    frequency: 433420000
+    frequency: 433420000   # REQUIRED: HA filters receivers by range; 0 matches nothing
     remote_receiver_id: rf_rx
