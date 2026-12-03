@@ -14,7 +14,11 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers.entity_registry import (
+    EVENT_ENTITY_REGISTRY_UPDATED,
+    EventEntityRegistryUpdatedData,
+)
 
 from . import rf
 from .const import (
@@ -38,26 +42,61 @@ class SomfyRTSRxHandler:
         """Initialize the handler."""
         self._hass = hass
         self._unsubscribe: list[Any] = []
+        self._subscriptions: dict[str, CALLBACK_TYPE] = {}
         self._last_frames: dict[tuple[int, int], float] = {}
         self._press_counts: dict[tuple[int, int], int] = {}
         self._seen: dict[int, dict[str, Any]] = {}
 
     @callback
     def async_setup(self) -> None:
-        """Subscribe to the raw signals of every compatible RF receiver."""
-        receivers = rf.get_receivers(self._hass)
-        for receiver_id in receivers:
-            self._unsubscribe.append(
-                rf.subscribe_receiver(
+        """Subscribe to compatible RF receivers, now and as they appear.
+
+        A gateway that connects after Home Assistant started (or reconnects
+        and recreates its entities) must not be missed, so the entity
+        registry is watched and the receiver list re-synced on every change.
+        """
+
+        self._sync_subscriptions()
+        self._unsubscribe.append(
+            self._hass.bus.async_listen(
+                EVENT_ENTITY_REGISTRY_UPDATED, self._handle_registry_updated
+            )
+        )
+
+    @callback
+    def _handle_registry_updated(
+        self, event: Event[EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Re-sync receiver subscriptions when the entity registry changes."""
+
+        self._sync_subscriptions()
+
+    @callback
+    def _sync_subscriptions(self) -> None:
+        """Subscribe to every compatible receiver, drop the vanished ones."""
+
+        current = set(rf.get_receivers(self._hass))
+        for receiver_id in list(self._subscriptions):
+            if receiver_id not in current:
+                self._subscriptions.pop(receiver_id)()
+        for receiver_id in current:
+            if receiver_id not in self._subscriptions:
+                self._subscriptions[receiver_id] = rf.subscribe_receiver(
                     self._hass,
                     receiver_id,
                     partial(self._handle_signal, receiver_id),
                 )
+        if current:
+            _LOGGER.debug(
+                "Listening for RF signals on receivers: %s", ", ".join(sorted(current))
             )
-        _LOGGER.debug(
-            "Listening for RF signals on receivers: %s",
-            ", ".join(receivers) or "none",
-        )
+        else:
+            _LOGGER.warning(
+                "No compatible radio_frequency receiver found (needs HA 2026.12+ "
+                "and an ESPHome ir_rf_proxy entity with remote_receiver_id): "
+                "physical remote tracking is off until one appears"
+            )
+
 
     @callback
     def recent_addresses(
@@ -89,9 +128,14 @@ class SomfyRTSRxHandler:
     @callback
     def async_cleanup(self) -> None:
         """Stop listening."""
+
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
+        for unsubscribe in self._subscriptions.values():
+            unsubscribe()
+        self._subscriptions.clear()
+
 
     @callback
     def _dispatch(

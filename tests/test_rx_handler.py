@@ -107,6 +107,28 @@ def test_setup_and_cleanup_subscribes_receivers(hass, fake_rf):
     assert not fake_rf.subscriptions.get("radio_frequency.test_radio_rx")
 
 
+def test_receiver_appearing_later_gets_subscribed(hass, fake_rf):
+    """Regression: a gateway connecting after HA must not be missed."""
+    fake_rf.receivers = []  # no receiver at setup time
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    assert fake_rf.subscriptions == {}
+
+    # The gateway connects later: its receiver entity is created.
+    fake_rf.receivers = ["radio_frequency.late_rx"]
+    handler._handle_registry_updated(SimpleNamespace(data={"action": "create"}))
+    assert "radio_frequency.late_rx" in fake_rf.subscriptions
+
+    # Re-scanning does not duplicate the subscription.
+    handler._handle_registry_updated(SimpleNamespace(data={"action": "update"}))
+    assert len(fake_rf.subscriptions["radio_frequency.late_rx"]) == 1
+
+    # A vanished receiver is unsubscribed.
+    fake_rf.receivers = []
+    handler._handle_registry_updated(SimpleNamespace(data={"action": "remove"}))
+    assert not fake_rf.subscriptions.get("radio_frequency.late_rx")
+
+
 def test_dispatch_matches_own_address(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
