@@ -1,9 +1,9 @@
 """Custom integration for RTS covers.
 
-Sends RTS commands through the native ``radio_frequency``
-integration (an ESPHome gateway with a CC1101 exposes a transmitter
-entity) and updates cover state from RTS frames decoded by the ESPHome
-``rts_gateway`` component.
+Sends RTS commands through the native ``radio_frequency`` transmitter
+entity (exposed by an ESPHome gateway with a CC1101), and updates cover
+state from RTS frames received on the gateway's ``radio_frequency``
+receiver entity (HA 2026.12+) and decoded here in Python.
 """
 
 from __future__ import annotations

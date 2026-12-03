@@ -8,7 +8,7 @@ substitutions:
   pin_mosi: GPIO6
   pin_csn: GPIO7
   pin_gdo0: GPIO8
-  pin_gdo2: GPIO1  # GDO2 = RX baseband
+  pin_gdo2: GPIO1
 
 esp32:
   board: esp32-s3-devkitc-1

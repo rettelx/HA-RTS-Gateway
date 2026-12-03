@@ -18,9 +18,9 @@ rf-protocols, so this module implements a compatible encoder:
 * RX: frames with 12/13 hardware sync runs (6 pulses, real step-wheel
   remotes) or more than 17 runs are 80-bit frames.
 
-A decoder for raw OOK timings (Python twin of the ESPHome ``rts_gateway``
-external component) handles both frame lengths and is used by tests to
-validate the algorithms against encoder output.
+``decode_timings`` is the production RX path: it decodes the raw OOK
+timings forwarded by the gateway's ``radio_frequency`` receiver entity,
+for both frame lengths, and is tested against the encoder output.
 """
 
 from __future__ import annotations
@@ -470,8 +470,7 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
 
         control = frame[1] >> 4
         command, step = _translate_control(control, frame, bits)
-        # Command byte as the old ESPHome decoder reported it: the raw
-        # control nibble, extended for 80-bit MY/Step frames.
+        # Command byte: raw control nibble, extended on 80-bit MY/Step frames.
         command_code = control
         if bits == FRAME_BITS_80:
             if control == BUTTON_MY:
