@@ -8,12 +8,16 @@ manifest keys and EN/FR parity.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
 
 import pytest
 import yaml
+from homeassistant import loader
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.translation import async_get_translations
 
 from custom_components.rts_gateway import config_flow, const
 from custom_components.rts_gateway.const import DOMAIN
@@ -55,7 +59,7 @@ def _leaf_keys(tree, prefix=""):
 
 @pytest.fixture(name="strings")
 def strings_fixture():
-    return _load("strings.json")
+    return _load("translations/en.json")
 
 
 @pytest.fixture(name="fr")
@@ -66,6 +70,25 @@ def fr_fixture():
 def test_en_fr_parity(strings, fr):
     """EN/FR: same structure, same keys (docs-*, translations)."""
     assert _leaf_keys(strings) == _leaf_keys(fr)
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_pairing_wizard_translations_load(tmp_path: Path, language: str) -> None:
+    """Home Assistant loads wizard labels in English and in a fallback locale."""
+    async def scenario() -> None:
+        hass = HomeAssistant(str(tmp_path))
+        loader.async_setup(hass)
+        try:
+            for category, menu in (("config", "menu"), ("options", "init")):
+                strings = await async_get_translations(hass, language, category, {DOMAIN})
+                prefix = f"component.{DOMAIN}.{category}.step"
+                assert strings[f"{prefix}.{menu}.menu_options.add_device"]
+                assert strings[f"{prefix}.pair.description"]
+                assert strings[f"{prefix}.pair_result.data.confirm"]
+        finally:
+            await hass.async_stop(force=True)
+
+    asyncio.run(scenario())
 
 
 def test_translation_keys_have_entity_names(strings, fr):
