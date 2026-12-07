@@ -21,6 +21,9 @@
 substitutions:
   name: rts-gateway
   friendly_name: RTS Gateway
+  # RTS frequency, shared by the CC1101 and both radio_frequency entities so
+  # the value reported to HA always matches the tuned radio.
+  rts_frequency: 433.42MHz
   board_package: esphome_boards/esp32-s3-zero.yaml   # <<< change to match your board
 
 packages:
@@ -29,6 +32,7 @@ packages:
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  min_version: 2026.10.0   # cc1101 + ir_rf_proxy + multi-instance remote_*
   on_boot:
     priority: -100
     then:
@@ -39,6 +43,15 @@ wifi:
   password: !secret wifi_password
   fast_connect: true
   power_save_mode: none
+  # Fallback AP when the configured network is unreachable: keeps OTA and
+  # WiFi reconfiguration possible (the S3-Zero has no USB-UART bridge).
+  # The captive portal only sets WiFi credentials; the API key still
+  # protects the device.
+  ap:
+    ssid: "${name} setup"
+    password: !secret wifi_password
+
+captive_portal:
 
 api:
   encryption:
@@ -49,6 +62,9 @@ ota:
     encryption:
 
 logger:
+  # default is DEBUG: every debug line is written to USB serial and adds
+  # loop latency; INFO keeps boot/config logs and all warnings/errors
+  level: INFO
 
 # SPI + CC1101, OOK 433.42 MHz (RTS is NOT 433.92 MHz)
 spi:
@@ -60,7 +76,7 @@ cc1101:
   id: radio
   cs_pin: ${pin_csn}
   # no gdo0_pin here — see the WARNING at the top
-  frequency: 433.42MHz
+  frequency: ${rts_frequency}
   modulation_type: ASK/OOK
   output_power: 11
 
@@ -73,20 +89,22 @@ remote_transmitter:
     non_blocking: true
     on_transmit:
       then:
-        - logger.log: "TX: switching CC1101 to transmit"
         - cc1101.begin_tx: radio
     on_complete:
       then:
-        - logger.log: "TX done, back to receive"
         - cc1101.begin_rx: radio
 
-# RX: OOK baseband on GDO2. Uncomment `dump: raw` to log every captured burst.
+# RX: OOK baseband on GDO2. No built-in decoder runs here: raw bursts are
+# forwarded by ir_rf_proxy and decoded in Home Assistant. Uncomment
+# `dump: raw` to log every captured burst.
 remote_receiver:
   - id: rx
     pin:
       number: ${pin_gdo2}
       mode: input
-    tolerance: 25%
+    # RTS shortest pulse is one half-bit (604 us); with 25% tolerance it can
+    # measure as low as ~453 us, so 400us drops noise spikes but never RTS.
+    filter: 400us
     # dump: raw
 
 # Native radio_frequency entities for HA. Transmitter: used by the
@@ -96,10 +114,10 @@ radio_frequency:
   - platform: ir_rf_proxy
     id: rf_tx
     name: "Radio 433.42 MHz"
-    frequency: 433420000
+    frequency: ${rts_frequency}
     remote_transmitter_id: tx
   - platform: ir_rf_proxy
     id: rf_rx
     name: "Radio 433.42 MHz RX"
-    frequency: 433420000   # REQUIRED: HA filters receivers by range; 0 matches nothing
+    frequency: ${rts_frequency}   # REQUIRED: HA filters receivers by range; 0 matches nothing
     remote_receiver_id: rx

@@ -46,6 +46,11 @@ _LOGGER = logging.getLogger(__name__)
 # How long a remotely seen address stays discoverable in the UI
 RECENT_FRAME_TTL_S = 120.0
 
+# Minimum on-air duration of a real RTS burst: a 56-bit frame without the
+# wakeup preamble is ~92 ms, ~191 ms with it. Shorter bursts are noise and
+# are dropped before the full decode runs in the event loop.
+MIN_RTS_BURST_US = 50_000
+
 # Safety-net re-sync of the receiver subscriptions
 RESYNC_INTERVAL = timedelta(seconds=30)
 
@@ -63,6 +68,7 @@ class SomfyRTSRxHandler:
         self._last_frames: dict[tuple[int, int], float] = {}
         self._press_counts: dict[tuple[int, int], int] = {}
         self._seen: dict[int, dict[str, Any]] = {}
+        self._cleaned_up = False
 
     @callback
     def async_setup(self) -> None:
@@ -115,10 +121,16 @@ class SomfyRTSRxHandler:
         written when the new entity is added is the only signal.
         """
 
-        if event.data.get("new_state") is None:
+        if self._cleaned_up or event.data.get("new_state") is None:
             return
         entity_id = event.data["entity_id"]
         old = self._subscriptions.pop(entity_id, None)
+        if entity_id not in rf.get_receivers(self._hass):
+            # No longer a compatible receiver: drop the subscription
+            # instead of resubscribing to a dead entity.
+            if old is not None:
+                old()
+            return
         if old is not None:
             old()
         self._subscribe(entity_id)
@@ -136,6 +148,9 @@ class SomfyRTSRxHandler:
     def _sync_subscriptions(self) -> None:
         """Subscribe to every compatible receiver, drop the vanished ones."""
 
+        if self._cleaned_up:
+            # A call_soon deferred sync can fire after async_cleanup.
+            return
         current = set(rf.get_receivers(self._hass))
         for receiver_id in list(self._subscriptions):
             if receiver_id not in current:
@@ -213,6 +228,7 @@ class SomfyRTSRxHandler:
     def async_cleanup(self) -> None:
         """Stop listening."""
 
+        self._cleaned_up = True
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
@@ -247,6 +263,11 @@ class SomfyRTSRxHandler:
         if last is not None and now - last < RX_DUPLICATE_TTL:
             repeat = self._press_counts.get(key, 1) + 1
             self._press_counts[key] = repeat
+            # Sliding window: a long press (frames spanning more than
+            # RX_DUPLICATE_TTL on air) must not be re-counted as a new
+            # press. Safe: the key contains the rolling code, which
+            # changes on every new press.
+            self._last_frames[key] = now
         else:
             self._last_frames[key] = now
             self._press_counts.pop(key, None)
@@ -351,7 +372,10 @@ class SomfyRTSRxHandler:
     ) -> None:
         """Decode a raw RF burst and dispatch it when it is an RTS frame."""
 
-        frame = decode_timings(list(signal.timings))
+        timings = list(signal.timings)
+        if sum(abs(t) for t in timings) < MIN_RTS_BURST_US:
+            return
+        frame = decode_timings(timings)
         if frame is None:
             return
         self._dispatch(
