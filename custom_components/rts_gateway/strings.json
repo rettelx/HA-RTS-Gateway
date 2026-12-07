@@ -523,6 +523,8 @@
   "exceptions": {
     "entity_not_found": "RTS entity {entity_id} not found.",
     "invalid_address": "Address must be an 8-digit number between 00000000 and 16777215.",
+    "address_in_use": "This address is already used by another configured device.",
+    "invert_mismatch": "The member {entity_id} and the group {group} must share the same invert_position setting.",
     "address_already_linked": "Address {remote_address} is already linked to entity {entity_id}.",
     "address_not_linked": "Address {remote_address} is not linked to entity {entity_id}.",
     "not_supported": "The entity {entity_id} does not support this.",
@@ -702,7 +704,7 @@
     },
     "enter_programming_mode": {
       "name": "Enter programming mode",
-      "description": "Long PROG press (frame repeated 35 times): the motor briefly moves and stays in programming mode for a few seconds. Follow with send_prog to pair or unpair.",
+      "description": "Long PROG press (frame repeated 18 times): the motor briefly moves and stays in programming mode for a few seconds. Follow with send_prog to pair or unpair.",
       "fields": {
         "entity_id": {
           "name": "Entity",

@@ -280,7 +280,6 @@ PLATFORMS = [
 # =============================================================================
 # SERVICE NAMES
 # =============================================================================
-SERVICE_PAIR = "pair"
 SERVICE_GOTO_MY_POSITION = "goto_my_position"
 SERVICE_SET_MY_POSITION = "set_my_position"
 SERVICE_SET_POSITION = "set_position"
@@ -299,7 +298,6 @@ SERVICE_REMOVE_FROM_GROUP = "remove_from_group"
 # =============================================================================
 # EVENT NAMES
 # =============================================================================
-EVENT_PAIRING_ACTION = "rts_gateway_pairing_action"
 # HA event fired for every received RTS frame (deduplicated)
 EVENT_FRAME = "rts_gateway_frame"
 

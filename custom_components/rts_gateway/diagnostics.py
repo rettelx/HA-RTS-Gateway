@@ -15,9 +15,10 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Return diagnostics for a RTS config entry.
 
-    Includes the device configuration (addresses, travel times, options)
-    and the last rolling codes: this is the data needed to debug radio
-    issues, so nothing is redacted.
+    Includes the device configuration (addresses, travel times, options).
+    Rolling codes are redacted: address + rolling code is enough to
+    replay frames accepted by the motor's anti-replay window, and
+    diagnostics files are routinely attached to public bug reports.
     """
     data: dict[str, Any] = {
         "version": "2.0.0",
@@ -27,15 +28,12 @@ async def async_get_config_entry_diagnostics(
         "sensors": [dict(s) for s in entry.data.get("sensors", [])],
     }
     store = hass.data.get(DOMAIN, {}).get("rolling_codes")
-    codes: dict[str, Any] = {}
-    if store is not None:
-        raw = getattr(store, "_data", None)
-        if isinstance(raw, dict):
-            codes = {
-                str(k): dict(v)
-                for k, v in (raw.get("devices", {}) or {}).items()
-            }
-    data["rolling_codes"] = codes
+    count = store.stored_address_count() if store is not None else 0
+    data["rolling_codes"] = (
+        f"redacted ({count} address{'es' if count != 1 else ''})"
+        if store is not None
+        else "absent"
+    )
     entities: dict[str, str] = {}
     runtime = getattr(entry, "runtime_data", None)
     for entity_id, entity in (

@@ -52,16 +52,17 @@ class FakeBus:
     """Records event subscriptions and fires like hass.bus."""
 
     def __init__(self) -> None:
-        self.listeners: dict[str, Any] = {}
+        self.listeners: dict[str, list] = {}
         self.events: list[dict[str, Any]] = []
 
     def async_listen(self, event_type, handler, **kwargs):
-        # kwargs (event_filter, job_type, ...) are accepted and ignored:
-        # the fake only records one handler per event type.
-        self.listeners[event_type] = handler
+        # kwargs (event_filter, job_type, ...) are accepted and ignored.
+        self.listeners.setdefault(event_type, []).append(handler)
 
         def unsubscribe():
-            self.listeners.pop(event_type, None)
+            handlers = self.listeners.get(event_type)
+            if handlers and handler in handlers:
+                handlers.remove(handler)
 
         return unsubscribe
 
@@ -69,11 +70,27 @@ class FakeBus:
         self.events.append({"type": event_type, "data": data or {}})
 
 
+class FakeFlowManager:
+    """Records aborts; reports no flow in progress."""
+
+    def __init__(self) -> None:
+        self.aborted: list[str] = []
+
+    def async_progress_by_handler(
+        self, handler, include_uninitialized=False, match_context=None
+    ):
+        return []
+
+    def async_abort(self, flow_id):
+        self.aborted.append(flow_id)
+
+
 class FakeConfigEntries:
     """Minimal stand-in for hass.config_entries."""
 
     def __init__(self) -> None:
         self.entries: list[FakeConfigEntry] = []
+        self.flow = FakeFlowManager()
         self.updated: list[tuple[FakeConfigEntry, dict]] = []
         self.forwarded: list[tuple[FakeConfigEntry, list]] = []
         self.unloaded: list[tuple[FakeConfigEntry, list]] = []
@@ -85,6 +102,12 @@ class FakeConfigEntries:
     def async_get_known_entry(self, entry_id):
         for entry in self.entries:
             if entry.entry_id == entry_id:
+                return entry
+        return None
+
+    def async_entry_for_domain_unique_id(self, domain, unique_id):
+        for entry in self.entries:
+            if entry.domain == domain and entry.unique_id == unique_id:
                 return entry
         return None
 
@@ -167,6 +190,14 @@ class FakeHass:
         self.states = FakeStates()
         self.data["device_registry"] = FakeDeviceRegistry()
 
+    @property
+    def loop(self):
+        """Real HA exposes hass.loop; some helpers read it directly."""
+        try:
+            return asyncio.get_running_loop()
+        except RuntimeError:
+            return None  # synchronous test context: no running loop
+
     def async_create_task(self, target):
         return asyncio.get_running_loop().create_task(target)
 
@@ -174,10 +205,11 @@ class FakeHass:
 class FakeConfigEntry:
     """Minimal ConfigEntry stand-in."""
 
-    def __init__(self, entry_id="test_entry", domain="rts_gateway", data=None, options=None, runtime_data=None):
+    def __init__(self, entry_id="test_entry", domain="rts_gateway", data=None, options=None, runtime_data=None, unique_id=None):
         self.entry_id = entry_id
         self.runtime_data = runtime_data
         self.domain = domain
+        self.unique_id = unique_id
         self.data: dict[str, Any] = dict(data or {})
         self.options: dict[str, Any] = dict(options or {})
         self.update_listeners: list[Any] = []

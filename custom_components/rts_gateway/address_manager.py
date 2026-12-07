@@ -29,7 +29,14 @@ def is_address_valid(address: str, group: bool = False) -> bool:
     (1,000,000 - 2,097,151) so a single frame can drive every motor
     paired to the group.
     """
-    if not isinstance(address, str) or not address.isdigit() or len(address) != 8:
+    # isascii() matters: str.isdigit() alone accepts non-ASCII digits
+    # (e.g. superscripts) that int() then rejects with a ValueError.
+    if (
+        not isinstance(address, str)
+        or not address.isascii()
+        or not address.isdigit()
+        or len(address) != 8
+    ):
         return False
     value = int(address)
     if group:

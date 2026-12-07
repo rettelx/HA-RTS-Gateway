@@ -23,6 +23,7 @@ from .const import (
     CONF_LINKED_REMOTE_ADDRESSES,
     CONF_MY_POSITION,
     DEFAULT_FRAME_REPEATS,
+    DEFAULT_STEP_SIZE,
     DOMAIN,
     PROG_MODE_JOG_S,
     PROG_MODE_REPEATS,
@@ -94,7 +95,11 @@ SEND_STEP_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_ENTITY_ID): cv.entity_id,
         vol.Required("direction"): vol.In(["up", "down"]),
-        vol.Required("step_size"): vol.All(int, vol.Range(min=1, max=127)),
+        # Optional with the documented default: services.yaml shows
+        # default 100, and API/automation callers bypass services.yaml.
+        vol.Optional("step_size", default=DEFAULT_STEP_SIZE): vol.All(
+            int, vol.Range(min=1, max=127)
+        ),
         vol.Optional("repeat", default=3): vol.All(int, vol.Range(min=0, max=50)),
     }
 )
@@ -220,7 +225,7 @@ async def _async_send_prog_press(
     """Send a PROG press to the entity's device address.
 
     A short press (3 repeats) toggles the pairing while the motor is
-    in programming mode; a long press (35 repeats) enters it.
+    in programming mode; a long press (PROG_MODE_REPEATS repeats) enters it.
     """
     address = entity._address_int
     try:
@@ -300,6 +305,19 @@ async def _async_change_group_membership(
                 "group": group_entity.entity_id,
             },
             )
+        if bool(getattr(entity, "_invert_position", False)) != bool(
+            getattr(group_entity, "_invert_position", False)
+        ):
+            # Mixed invert scales between a group and its members make
+            # the group anchor/average run backwards.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invert_mismatch",
+                translation_placeholders={
+                    "entity_id": entity.entity_id,
+                    "group": group_entity.entity_id,
+                },
+            )
         members.append((entity, entry, devices, device, groups))
 
     for entity, entry, devices, device, groups in members:
@@ -335,6 +353,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 translation_domain=DOMAIN,
                 translation_key="invalid_address",
             )
+        if address_manager.is_address_used(hass, address):
+            # A configured device owns this address: RX dispatch and the
+            # loopback filter would become ambiguous.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="address_in_use",
+            )
         _update_linked_remotes(hass, entity, address, add=True)
         _LOGGER.info("Linked remote %s to %s", address, call.data[CONF_ENTITY_ID])
 
@@ -342,6 +367,11 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         """Unlink a physical remote from an entity."""
         entity = _find_entity(hass, call.data[CONF_ENTITY_ID])
         address = call.data["remote_address"].strip()
+        if not address_manager.is_address_valid(address):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_address",
+            )
         _update_linked_remotes(hass, entity, address, add=False)
         _LOGGER.info("Unlinked remote %s from %s", address, call.data[CONF_ENTITY_ID])
 

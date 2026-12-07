@@ -224,11 +224,13 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
         count = max(1, round(abs(delta) / step)) if step > 0 else 1
         # Cancellation keeps the last partial estimate: the snap below
         # only runs once every step frame has been sent.
-        for _ in range(count):
+        for i in range(count):
             await self._async_send_command(command)
             self._brightness = _clamp(self._brightness + (step if delta > 0 else -step))
             self.async_write_ha_state()
-            await asyncio.sleep(TILT_STEP_INTERVAL_S)
+            if i < count - 1:
+                # No gap needed after the last step frame.
+                await asyncio.sleep(TILT_STEP_INTERVAL_S)
         self._brightness = _clamp(target)
         self.async_write_ha_state()
 
@@ -262,6 +264,7 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
         repeat: int = 1,
     ) -> None:
         """Update the state when a linked remote controls the receiver."""
+        device_changed = device != self._last_rx_device
         self._last_rx_device = device
         if command == self._toggle_command:
             self._attr_is_on = not self._attr_is_on
@@ -275,4 +278,7 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
                 self._brightness
                 + (step_value if command == SomfyCommand.STEP_UP else -step_value)
             )
+            self.async_write_ha_state()
+        elif device_changed:
+            # No state change, but the last_rx_device attribute did.
             self.async_write_ha_state()

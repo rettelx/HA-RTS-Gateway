@@ -23,17 +23,17 @@ COMPONENT_DIR = "custom_components/rts_gateway"
 
 
 def _load(path):
-    with open(f"{COMPONENT_DIR}/{path}", encoding="utf-8") as fh:
+    with open(REPO_ROOT / COMPONENT_DIR / path, encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def _load_yaml(path):
-    with open(f"{COMPONENT_DIR}/{path}", encoding="utf-8") as fh:
+    with open(REPO_ROOT / COMPONENT_DIR / path, encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
 def _module_source(module_name):
-    with open(f"{COMPONENT_DIR}/{module_name}.py", encoding="utf-8") as fh:
+    with open(REPO_ROOT / COMPONENT_DIR / f"{module_name}.py", encoding="utf-8") as fh:
         return fh.read()
 
 
