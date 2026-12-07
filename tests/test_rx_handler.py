@@ -295,6 +295,27 @@ def test_frame_event_fired_once_per_press(hass):
     assert len(events) == 1
 
 
+def test_long_press_spanning_ttl_fires_one_event_and_keeps_count(hass, monkeypatch):
+    """Regression: a press whose frames span more than RX_DUPLICATE_TTL
+    on air (long PROG/SETMY presses) must not be re-counted as a new
+    press: one event, and the repeat count keeps growing."""
+    from custom_components.rts_gateway.const import EVENT_FRAME, RX_DUPLICATE_TTL
+
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+    for _ in range(6):
+        fire(handler, address=1000, command=2, rolling_code=5)
+        now[0] += RX_DUPLICATE_TTL / 2 + 0.1  # frames ~0.85 s apart, ~5 s total
+
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 1
+    assert entity.async_update_from_rx.call_args_list[-1] == ((
+        SomfyCommand.UP, 5, "gw", 0, 6),)
+
+
 def test_frame_event_gateway_loopback(hass):
     from custom_components.rts_gateway.const import EVENT_FRAME
 

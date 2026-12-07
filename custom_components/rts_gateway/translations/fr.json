@@ -523,6 +523,8 @@
   "exceptions": {
     "entity_not_found": "Entité RTS {entity_id} introuvable.",
     "invalid_address": "L'adresse doit être un nombre à 8 chiffres entre 00000000 et 16777215.",
+    "address_in_use": "Cette adresse est déjà utilisée par un autre appareil configuré.",
+    "invert_mismatch": "Le membre {entity_id} et le groupe {group} doivent avoir le même réglage invert_position.",
     "address_already_linked": "L'adresse {remote_address} est déjà liée à l'entité {entity_id}.",
     "address_not_linked": "L'adresse {remote_address} n'est pas liée à l'entité {entity_id}.",
     "not_supported": "L'entité {entity_id} ne prend pas en charge cette fonction.",
@@ -702,7 +704,7 @@
     },
     "enter_programming_mode": {
       "name": "Passer en mode programmation",
-      "description": "Appui long sur PROG (trame répétée 35 fois) : le moteur fait un petit mouvement et reste en mode programmation quelques secondes. Enchaîner avec send_prog pour appairer ou désappairer.",
+      "description": "Appui long sur PROG (trame répétée 18 fois) : le moteur fait un petit mouvement et reste en mode programmation quelques secondes. Enchaîner avec send_prog pour appairer ou désappairer.",
       "fields": {
         "entity_id": {
           "name": "Entité",

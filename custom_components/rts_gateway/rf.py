@@ -192,22 +192,32 @@ async def async_send_command(
         lock = asyncio.Lock()
         tx_state[lock_key] = lock
     async with lock:
-        wait = tx_state.get(f"free_at:{transmitter_id}", 0.0) - time.monotonic()
-        if wait > 0:
-            await asyncio.sleep(wait)
-        if rolling_code is None:
-            rolling_code = await _async_next_rolling_code(hass, address)
-        command_obj = _build_command(
-            address, command, rolling_code, protocol, frame_repeats, step_size
-        )
-        air_s = _air_time_s(command_obj)
-        await rf_async_send_command(hass, transmitter_id, command_obj)
-        now = time.monotonic()
-        tx_state[f"free_at:{transmitter_id}"] = now + air_s + TX_GAP_S
-        recent_tx = hass.data.setdefault(DOMAIN, {}).setdefault("recent_tx", {})
-        recent_tx[(address, rolling_code)] = now + air_s + TX_LOOPBACK_MARGIN_S
-        if len(recent_tx) > 256:
-            for key, until in list(recent_tx.items()):
-                if now >= until:
-                    del recent_tx[key]
+        # Per-address lock as well: the same address can be configured on
+        # two transmitters (two gateways); without it the two gateways
+        # could air their bursts out of rolling-code order and the motor
+        # would drop the lower code (anti-replay window). Lock order is
+        # always transmitter -> address, so no deadlock.
+        addr_lock = tx_state.get(f"addr:{address}")
+        if addr_lock is None:
+            addr_lock = asyncio.Lock()
+            tx_state[f"addr:{address}"] = addr_lock
+        async with addr_lock:
+            wait = tx_state.get(f"free_at:{transmitter_id}", 0.0) - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            if rolling_code is None:
+                rolling_code = await _async_next_rolling_code(hass, address)
+            command_obj = _build_command(
+                address, command, rolling_code, protocol, frame_repeats, step_size
+            )
+            air_s = _air_time_s(command_obj)
+            await rf_async_send_command(hass, transmitter_id, command_obj)
+            now = time.monotonic()
+            tx_state[f"free_at:{transmitter_id}"] = now + air_s + TX_GAP_S
+            recent_tx = hass.data.setdefault(DOMAIN, {}).setdefault("recent_tx", {})
+            recent_tx[(address, rolling_code)] = now + air_s + TX_LOOPBACK_MARGIN_S
+            if len(recent_tx) > 256:
+                for key, until in list(recent_tx.items()):
+                    if now >= until:
+                        del recent_tx[key]
     return rolling_code

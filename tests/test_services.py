@@ -627,6 +627,30 @@ def test_add_to_group_pairs_cover(hass, fake_rf, no_timer, monkeypatch):
     assert group.extra_state_attributes["members"] == ["cover.volet"]
 
 
+def test_add_to_group_rejects_mixed_invert_position(
+    hass, fake_rf, no_timer, monkeypatch
+):
+    """Un membre avec invert_position different du groupe est refuse
+    avant tout envoi radio (l'ancre du groupe deviendrait incoherente)."""
+    from homeassistant.exceptions import ServiceValidationError
+
+    from custom_components.rts_gateway import services
+
+    monkeypatch.setattr(services, "PROG_MODE_JOG_S", 0)
+    monkeypatch.setattr(services, "PROG_PAIR_SETTLE_S", 0)
+    asyncio.run(async_setup_services(hass))
+    build_group_env(
+        hass, [("cover.volet", {"address": "10000001", "invert_position": True})]
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_ADD_TO_GROUP, {
+            "entity_id": ["cover.volet"], "group": "cover.groupe",
+        })
+    assert err.value.translation_key == "invert_mismatch"
+    assert fake_rf.sent == []  # aucune trame radio avant la validation
+
+
 def test_remove_from_group_unpairs_cover(hass, fake_rf, no_timer, monkeypatch):
     """Retrait : meme sequence PROG, appartenance retiree."""
     from custom_components.rts_gateway import services

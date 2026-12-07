@@ -23,6 +23,11 @@ def test_is_address_valid():
     assert not address_manager.is_address_valid(12345678)
     assert not address_manager.is_address_valid("abcdefgh")
 
+    # Non-ASCII digits pass str.isdigit() but int() rejects them (crash)
+    # or silently changes the value: reject them explicitly.
+    assert not address_manager.is_address_valid("²²²²²²²²")  # superscripts
+    assert not address_manager.is_address_valid("１２３４５６７８")  # full-width
+
 
 def test_get_used_addresses(hass):
     entry = FakeConfigEntry(

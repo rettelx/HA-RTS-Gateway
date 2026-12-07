@@ -191,7 +191,11 @@ class SomfyRTSSwitch(TransmitterAvailabilityMixin, SwitchEntity, RestoreEntity):
         repeat: int = 1,
     ) -> None:
         """Update the state when a linked remote toggles the plug."""
+        device_changed = device != self._last_rx_device
         self._last_rx_device = device
         if command == self._toggle_command:
             self._attr_is_on = not self._attr_is_on
+            self.async_write_ha_state()
+        elif device_changed:
+            # No state change, but the last_rx_device attribute did.
             self.async_write_ha_state()

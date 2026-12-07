@@ -38,7 +38,9 @@ def test_config_entry_diagnostics(hass):
         diag = await async_get_config_entry_diagnostics(hass, entry)
         assert diag["transmitter"] == "radio_frequency.test_radio"
         assert diag["devices"][0]["address"] == "12345678"
-        assert diag["rolling_codes"]["12345678"] == {"counter": 2}
+        # Rolling codes are redacted: address + counter would allow
+        # replaying accepted frames within the anti-replay window.
+        assert diag["rolling_codes"] == "redacted (1 address)"
         assert diag["entities"]["cover.test"] == "SomfyRTSCover"
 
     asyncio.run(scenario())
