@@ -1,30 +1,30 @@
 # =============================================================================
-# RTS Gateway - ESP32 + CC1101 (ESPHome 2026.10+)
+# RTS Gateway - ESP32 + CC1101 (ESPHome 2026.10+, Home Assistant 2026.12+)
 #
-# TX: HA sends the RTS timings through the native `radio_frequency` entity
-#     (ir_rf_proxy) -> remote_transmitter bit-bangs the GDO0 pin and the
-#     CC1101 ("async serial" mode) modulates its 433.42 MHz carrier (OOK).
-# RX: the CC1101 demodulates OOK, GDO2 outputs the baseband signal,
-#     remote_receiver captures the timings and the local `rts_gateway`
-#     component decodes the frames into the `esphome.rts_gateway_rx` event.
+# TX: HA -> radio_frequency entity (ir_rf_proxy) -> remote_transmitter bit-bangs
+#     GDO0 -> CC1101 modulates the 433.42 MHz OOK carrier.
+# RX: CC1101 -> GDO2 -> remote_receiver -> ir_rf_proxy receiver entity
+#     (rf_rx) -> raw bursts to HA, decoded in Python by the integration.
 #
-# Two-pin wiring (recommended by the cc1101 docs): GDO0 -> ${pin_gdo0}
-# for transmit, GDO2 -> ${pin_gdo2} for receive.
+# IDs: radio = the CC1101 chip, tx/rx = the remote_* GPIO drivers,
+#      rf_tx/rf_rx = the radio_frequency entities exposed to HA.
 #
-# WARNING: the cc1101 component must NOT declare gdo0_pin on ESP32 in OOK:
-# its pin_mode() call breaks the RMT -> pad link and transmissions go out
-# silently, without any error (esphome/esphome#16876). Keep the GDO0 wire
-# connected: remote_transmitter/remote_receiver drive the pin through
-# allow_other_uses.
+# Wiring (two-pin): GDO0 -> ${pin_gdo0} (TX), GDO2 -> ${pin_gdo2} (RX).
 #
-# Board variant: change the board_package line below (see esphome_boards/).
+# WARNING: do NOT declare gdo0_pin in the cc1101: block on ESP32/OOK — its
+# pin_mode() breaks the RMT -> pad link and transmissions fail SILENTLY
+# (esphome/esphome#16876). The GDO0 wire must stay connected.
+#
+# Board variant: change board_package below (see esphome_boards/).
 # =============================================================================
 
 substitutions:
   name: rts-gateway
   friendly_name: RTS Gateway
-  # <<< Change this line to match your board >>>
-  board_package: esphome_boards/esp32-s3-zero.yaml
+  # RTS frequency, shared by the CC1101 and both radio_frequency entities so
+  # the value reported to HA always matches the tuned radio.
+  rts_frequency: 433.42MHz
+  board_package: esphome_boards/esp32-s3-zero.yaml   # <<< change to match your board
 
 packages:
   board: !include ${board_package}
@@ -32,24 +32,26 @@ packages:
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  min_version: 2026.10.0   # cc1101 + ir_rf_proxy + multi-instance remote_*
   on_boot:
     priority: -100
     then:
-      # Keep the CC1101 in permanent OOK receive (GDO0 = baseband output)
-      - cc1101.begin_rx: cc1101_radio
-
-# Local RTS decoder (esphome_components/rts_gateway)
-external_components:
-  - source:
-      type: local
-      path: esphome_components
-    components: [rts_gateway]
+      - cc1101.begin_rx: radio   # keep the CC1101 in permanent OOK RX
 
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   fast_connect: true
   power_save_mode: none
+  # Fallback AP when the configured network is unreachable: keeps OTA and
+  # WiFi reconfiguration possible (the S3-Zero has no USB-UART bridge).
+  # The captive portal only sets WiFi credentials; the API key still
+  # protects the device.
+  ap:
+    ssid: "${name} setup"
+    password: !secret wifi_password
+
+captive_portal:
 
 api:
   encryption:
@@ -60,86 +62,62 @@ ota:
     encryption:
 
 logger:
+  # default is DEBUG: every debug line is written to USB serial and adds
+  # loop latency; INFO keeps boot/config logs and all warnings/errors
+  level: INFO
 
-# =============================================================================
-# SPI + CC1101 (OOK 433.42 MHz - RTS is NOT 433.92 MHz)
-# =============================================================================
+# SPI + CC1101, OOK 433.42 MHz (RTS is NOT 433.92 MHz)
 spi:
   clk_pin: ${pin_sck}
   miso_pin: ${pin_miso}
   mosi_pin: ${pin_mosi}
 
 cc1101:
-  id: cc1101_radio
+  id: radio
   cs_pin: ${pin_csn}
-  # No gdo0_pin here: see the warning at the top of this file.
-  frequency: 433.42MHz
+  # no gdo0_pin here — see the WARNING at the top
+  frequency: ${rts_frequency}
   modulation_type: ASK/OOK
   output_power: 11
 
-# =============================================================================
-# Transmit: remote_transmitter bit-bangs GDO0 (dedicated to TX), the CC1101
-# derives the OOK envelope from it in "async serial" TX mode.
-# =============================================================================
+# TX: remote_transmitter bit-bangs GDO0; on_transmit/on_complete switch the
+# CC1101 between TX and RX around every burst.
 remote_transmitter:
-  - id: rts_tx
-    pin: ${pin_gdo0}   # dedicated TX pin (the receiver listens on GDO2)
+  - id: tx
+    pin: ${pin_gdo0}
     carrier_duty_percent: 100%   # required for RF transmission
     non_blocking: true
     on_transmit:
       then:
-        # Switch the CC1101 to TX before every transmission
-        - logger.log: "TX: switching CC1101 to transmit"
-        - cc1101.begin_tx: cc1101_radio
+        - cc1101.begin_tx: radio
     on_complete:
       then:
-        # Back to receive after every transmission
-        - logger.log: "TX done, back to receive"
-        - cc1101.begin_rx: cc1101_radio
+        - cc1101.begin_rx: radio
 
-# =============================================================================
-# Receive: OOK baseband from the CC1101 on GDO2 (two-pin wiring)
-# =============================================================================
+# RX: OOK baseband on GDO2. No built-in decoder runs here: raw bursts are
+# forwarded by ir_rf_proxy and decoded in Home Assistant. Uncomment
+# `dump: raw` to log every captured burst.
 remote_receiver:
-  - id: rf_rx
+  - id: rx
     pin:
       number: ${pin_gdo2}
       mode: input
-    tolerance: 25%
-    # Uncomment to debug (logs every captured raw burst):
+    # RTS shortest pulse is one half-bit (604 us); with 25% tolerance it can
+    # measure as low as ~453 us, so 400us drops noise spikes but never RTS.
+    filter: 400us
     # dump: raw
 
-# =============================================================================
-# RTS decoder: publishes every received frame to Home Assistant
-# =============================================================================
-rts_gateway:
-  id: rts_decoder
-  receiver_id: rf_rx
-  on_command:
-    then:
-      - homeassistant.event:
-          event: esphome.rts_gateway_rx
-          data:
-            address: !lambda |-
-              return to_string(address);
-            command: !lambda |-
-              return to_string(static_cast<int>(command));
-            rolling_code: !lambda |-
-              return to_string(static_cast<int>(rolling_code));
-            bits: !lambda |-
-              return to_string(static_cast<int>(bits));
-            step: !lambda |-
-              return to_string(static_cast<int>(step));
-            device: ${name}
-
-# =============================================================================
-# radio_frequency entity exposed to Home Assistant (native transmitter).
-# Transmissions go through rts_tx: its on_transmit trigger switches the
-# CC1101 to TX (covers both the HA proxy and direct actions).
-# =============================================================================
+# Native radio_frequency entities for HA. Transmitter: used by the
+# rts_gateway integration (radio_frequency.async_send_command).
+# Receiver: HA 2026.12+ only — older versions silently drop receive events.
 radio_frequency:
   - platform: ir_rf_proxy
-    id: rts_radio
+    id: rf_tx
     name: "Radio 433.42 MHz"
-    frequency: 433420000
-    remote_transmitter_id: rts_tx
+    frequency: ${rts_frequency}
+    remote_transmitter_id: tx
+  - platform: ir_rf_proxy
+    id: rf_rx
+    name: "Radio 433.42 MHz RX"
+    frequency: ${rts_frequency}   # REQUIRED: HA filters receivers by range; 0 matches nothing
+    remote_receiver_id: rx

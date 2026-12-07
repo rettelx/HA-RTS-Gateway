@@ -18,9 +18,6 @@ DOMAIN = "rts_gateway"
 # =============================================================================
 RTS_FREQUENCY_HZ = 433_420_000
 
-# HA event fired by the ESPHome rts_gateway component for received RTS frames
-RX_EVENT = "esphome.rts_gateway_rx"
-
 # =============================================================================
 # ENUMS
 # =============================================================================
@@ -283,7 +280,6 @@ PLATFORMS = [
 # =============================================================================
 # SERVICE NAMES
 # =============================================================================
-SERVICE_PAIR = "pair"
 SERVICE_GOTO_MY_POSITION = "goto_my_position"
 SERVICE_SET_MY_POSITION = "set_my_position"
 SERVICE_SET_POSITION = "set_position"
@@ -302,7 +298,6 @@ SERVICE_REMOVE_FROM_GROUP = "remove_from_group"
 # =============================================================================
 # EVENT NAMES
 # =============================================================================
-EVENT_PAIRING_ACTION = "rts_gateway_pairing_action"
 # HA event fired for every received RTS frame (deduplicated)
 EVENT_FRAME = "rts_gateway_frame"
 

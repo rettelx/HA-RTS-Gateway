@@ -1,9 +1,9 @@
 """Custom integration for RTS covers.
 
-Sends RTS commands through the native ``radio_frequency``
-integration (an ESPHome gateway with a CC1101 exposes a transmitter
-entity) and updates cover state from RTS frames decoded by the ESPHome
-``rts_gateway`` component.
+Sends RTS commands through the native ``radio_frequency`` transmitter
+entity (exposed by an ESPHome gateway with a CC1101), and updates cover
+state from RTS frames received on the gateway's ``radio_frequency``
+receiver entity (HA 2026.12+) and decoded here in Python.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
@@ -133,12 +134,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     transmitter_id = entry.data.get(CONF_TRANSMITTER_ID)
     if transmitter_id not in rf.get_transmitters(hass):
-        if not _entity_registered(hass, transmitter_id):
-            # The transmitter entity is gone (gateway removed or
-            # renamed): a silent retry loop would never recover,
-            # raise a repair so the user acts on it. Registered but
-            # not available means the gateway is still connecting:
-            # keep the silent retry.
+        # Raise a repair when the transmitter is gone from the registry
+        # (gateway removed or renamed) or online but no longer RTS
+        # compatible (retuned): a silent retry would never recover.
+        # Registered but unavailable means the gateway is still
+        # connecting: keep the silent retry.
+        state = hass.states.get(str(transmitter_id)) if transmitter_id else None
+        gone = not _entity_registered(hass, transmitter_id)
+        online_incompatible = state is not None and state.state not in (
+            STATE_UNAVAILABLE,
+            STATE_UNKNOWN,
+        )
+        if gone or online_incompatible:
             ir.async_create_issue(
                 hass,
                 DOMAIN,
@@ -207,3 +214,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # deadlines must survive a reload (recent_tx self-prunes).
 
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the missing-transmitter repair issue together with the entry."""
+
+    ir.async_delete_issue(
+        hass,
+        DOMAIN,
+        transmitter_missing_issue_id(entry.data.get(CONF_TRANSMITTER_ID)),
+    )

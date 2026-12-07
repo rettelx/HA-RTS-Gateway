@@ -13,7 +13,7 @@ from custom_components.rts_gateway import (
     async_setup_entry,
     async_unload_entry,
 )
-from custom_components.rts_gateway.const import DOMAIN, RX_EVENT
+from custom_components.rts_gateway.const import DOMAIN
 from custom_components.rts_gateway.rolling_code import RollingCodeStore
 
 
@@ -97,7 +97,7 @@ def test_setup_entry_forwards_platforms_and_starts_rx(hass, fake_rf):
         assert len(hass.config_entries.forwarded) == 1
         assert entry.update_listeners  # reload listener registered
         assert "rx_handler" in hass.data[DOMAIN]
-        assert RX_EVENT in hass.bus.listeners
+        assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
 
     asyncio.run(scenario())
 
@@ -150,7 +150,7 @@ def test_unload_last_entry_stops_handler_and_services(hass, fake_rf):
         assert await async_unload_entry(hass, entry) is True
         assert entry.entry_id not in hass.data[DOMAIN]["loaded_entries"]
         assert "rx_handler" not in hass.data[DOMAIN]
-        assert RX_EVENT not in hass.bus.listeners
+        assert not fake_rf.subscriptions.get("radio_frequency.test_radio_rx")
         assert not hass.services.registered  # last entry: services removed
 
     asyncio.run(scenario())

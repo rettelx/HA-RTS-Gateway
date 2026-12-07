@@ -1,8 +1,8 @@
-"""RX handler for RTS frames received by ESPHome gateways.
+"""RX handler for RTS frames received through native RF receivers.
 
-The ESPHome ``rts_gateway`` external component decodes RTS frames on the
-gateway and fires the HA event ``esphome.rts_gateway_rx`` with the frame
-fields. A single global handler dispatches frames to every cover whose
+The gateway exposes a ``radio_frequency`` receiver entity (HA 2026.12+):
+every raw RF burst it captures is forwarded to Home Assistant, decoded here
+with ``protocols.decode_timings`` and dispatched to every cover whose
 address matches, including covers linked to a physical remote address.
 """
 
@@ -10,23 +10,49 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import timedelta
+from functools import partial
 from typing import Any
 
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_registry import (
+    EVENT_ENTITY_REGISTRY_UPDATED,
+    EventEntityRegistryUpdatedData,
+)
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 
+from . import rf
 from .const import (
     DOMAIN,
     EVENT_FRAME,
     RX_DUPLICATE_TTL,
-    RX_EVENT,
     SomfyCommand,
 )
-from .protocols import BUTTON_TO_COMMAND
+from .protocols import decode_timings
 
 _LOGGER = logging.getLogger(__name__)
 
 # How long a remotely seen address stays discoverable in the UI
 RECENT_FRAME_TTL_S = 120.0
+
+# Minimum on-air duration of a real RTS burst: a 56-bit frame without the
+# wakeup preamble is ~92 ms, ~191 ms with it. Shorter bursts are noise and
+# are dropped before the full decode runs in the event loop.
+MIN_RTS_BURST_US = 50_000
+
+# Safety-net re-sync of the receiver subscriptions
+RESYNC_INTERVAL = timedelta(seconds=30)
 
 
 class SomfyRTSRxHandler:
@@ -36,17 +62,140 @@ class SomfyRTSRxHandler:
         """Initialize the handler."""
         self._hass = hass
         self._unsubscribe: list[Any] = []
+        self._subscriptions: dict[str, CALLBACK_TYPE] = {}
+        self._unsub_states: CALLBACK_TYPE | None = None
+        self._warned_no_receiver = False
         self._last_frames: dict[tuple[int, int], float] = {}
         self._press_counts: dict[tuple[int, int], int] = {}
         self._seen: dict[int, dict[str, Any]] = {}
+        self._cleaned_up = False
 
     @callback
     def async_setup(self) -> None:
-        """Listen for RTS frames from any ESPHome gateway."""
+        """Subscribe to compatible RF receivers, now and as they appear.
+
+        A gateway that connects after Home Assistant started must not be
+        missed, so subscriptions are re-synced on entity registry changes,
+        on state changes of known receivers (an ESPHome entry reload
+        recreates the entity objects with the same entity IDs and fires no
+        registry event) and periodically as a safety net.
+        """
+
+        self._sync_subscriptions()
         self._unsubscribe.append(
-            self._hass.bus.async_listen(RX_EVENT, self._handle_event)
+            self._hass.bus.async_listen(
+                EVENT_ENTITY_REGISTRY_UPDATED, self._handle_registry_updated
+            )
         )
-        _LOGGER.debug("Listening for RTS frames on event %s", RX_EVENT)
+        self._unsubscribe.append(
+            async_track_time_interval(
+                self._hass, self._handle_resync_interval, RESYNC_INTERVAL
+            )
+        )
+
+    @callback
+    def _handle_registry_updated(
+        self, event: Event[EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Re-sync receiver subscriptions when the entity registry changes."""
+
+        # The registry event fires before the new entity joins the
+        # radio_frequency component: sync now and once more, deferred.
+        self._sync_subscriptions()
+        self._schedule_sync()
+
+    @callback
+    def _handle_resync_interval(self, now: Any) -> None:
+        """Periodic safety net for missed subscriptions."""
+
+        self._sync_subscriptions()
+
+    @callback
+    def _handle_receiver_state_change(
+        self, event: Event[EventStateChangedData]
+    ) -> None:
+        """Resubscribe a receiver that (re)appeared.
+
+        An ESPHome entry reload destroys and recreates the entity objects
+        with the same entity IDs without any registry event; the state
+        written when the new entity is added is the only signal.
+        """
+
+        if self._cleaned_up or event.data.get("new_state") is None:
+            return
+        entity_id = event.data["entity_id"]
+        old = self._subscriptions.pop(entity_id, None)
+        if entity_id not in rf.get_receivers(self._hass):
+            # No longer a compatible receiver: drop the subscription
+            # instead of resubscribing to a dead entity.
+            if old is not None:
+                old()
+            return
+        if old is not None:
+            old()
+        self._subscribe(entity_id)
+
+    def _schedule_sync(self) -> None:
+        """Defer a subscription sync to the next loop iteration if possible."""
+
+        loop = getattr(self._hass, "loop", None)
+        if loop is not None:
+            loop.call_soon(self._sync_subscriptions)
+        else:
+            self._sync_subscriptions()
+
+    @callback
+    def _sync_subscriptions(self) -> None:
+        """Subscribe to every compatible receiver, drop the vanished ones."""
+
+        if self._cleaned_up:
+            # A call_soon deferred sync can fire after async_cleanup.
+            return
+        current = set(rf.get_receivers(self._hass))
+        for receiver_id in list(self._subscriptions):
+            if receiver_id not in current:
+                self._subscriptions.pop(receiver_id)()
+        for receiver_id in current:
+            if receiver_id not in self._subscriptions:
+                self._subscribe(receiver_id)
+        self._track_receiver_states()
+        if current:
+            self._warned_no_receiver = False
+            _LOGGER.debug(
+                "Listening for RF signals on receivers: %s", ", ".join(sorted(current))
+            )
+        elif not self._warned_no_receiver:
+            self._warned_no_receiver = True
+            _LOGGER.warning(
+                "No compatible radio_frequency receiver found (needs HA 2026.12+ "
+                "and an ESPHome ir_rf_proxy entity with remote_receiver_id): "
+                "physical remote tracking is off until one appears"
+            )
+
+    def _subscribe(self, receiver_id: str) -> None:
+        """Subscribe to one receiver, tolerating registry races."""
+
+        try:
+            self._subscriptions[receiver_id] = rf.subscribe_receiver(
+                self._hass,
+                receiver_id,
+                partial(self._handle_signal, receiver_id),
+            )
+        except HomeAssistantError as err:
+            _LOGGER.debug("Could not subscribe to receiver %s: %s", receiver_id, err)
+
+    def _track_receiver_states(self) -> None:
+        """Watch state changes of the known receivers to catch reloads."""
+
+        if self._unsub_states is not None:
+            self._unsub_states()
+            self._unsub_states = None
+        entity_ids = sorted(self._subscriptions)
+        if entity_ids:
+            self._unsub_states = async_track_state_change_event(
+                self._hass, entity_ids, self._handle_receiver_state_change
+            )
+
 
     @callback
     def recent_addresses(
@@ -78,9 +227,18 @@ class SomfyRTSRxHandler:
     @callback
     def async_cleanup(self) -> None:
         """Stop listening."""
+
+        self._cleaned_up = True
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe.clear()
+        if self._unsub_states is not None:
+            self._unsub_states()
+            self._unsub_states = None
+        for unsubscribe in self._subscriptions.values():
+            unsubscribe()
+        self._subscriptions.clear()
+
 
     @callback
     def _dispatch(
@@ -105,6 +263,11 @@ class SomfyRTSRxHandler:
         if last is not None and now - last < RX_DUPLICATE_TTL:
             repeat = self._press_counts.get(key, 1) + 1
             self._press_counts[key] = repeat
+            # Sliding window: a long press (frames spanning more than
+            # RX_DUPLICATE_TTL on air) must not be re-counted as a new
+            # press. Safe: the key contains the rolling code, which
+            # changes on every new press.
+            self._last_frames[key] = now
         else:
             self._last_frames[key] = now
             self._press_counts.pop(key, None)
@@ -204,32 +367,23 @@ class SomfyRTSRxHandler:
         )
 
     @callback
-    def _handle_event(self, event: Event) -> None:
-        """Handle an incoming esphome.rts_gateway_rx event."""
-        data = event.data
-        try:
-            address = int(str(data["address"]))
-            command = int(str(data["command"]))
-            rolling_code = int(str(data["rolling_code"]))
-        except (KeyError, TypeError, ValueError) as err:
-            _LOGGER.debug("Ignoring malformed RTS event %s: %s", data, err)
-            return
+    def _handle_signal(
+        self, receiver_id: str, signal: RadioFrequencyReceivedSignal
+    ) -> None:
+        """Decode a raw RF burst and dispatch it when it is an RTS frame."""
 
-        device = data.get("device")
-        try:
-            step = int(str(data.get("step", 0)))
-        except (TypeError, ValueError):
-            step = 0
-        try:
-            bits = int(str(data.get("bits", 56)))
-        except (TypeError, ValueError):
-            bits = 56
+        timings = list(signal.timings)
+        if sum(abs(t) for t in timings) < MIN_RTS_BURST_US:
+            return
+        frame = decode_timings(timings)
+        if frame is None:
+            return
         self._dispatch(
-            address,
-            BUTTON_TO_COMMAND.get(command),
-            rolling_code,
-            device,
-            step,
-            bits,
-            command,
+            frame.address,
+            frame.command,
+            frame.rolling_code,
+            receiver_id,
+            frame.step,
+            frame.bits,
+            frame.command_code,
         )

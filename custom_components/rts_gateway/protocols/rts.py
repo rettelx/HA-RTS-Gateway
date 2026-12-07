@@ -12,15 +12,15 @@ rf-protocols, so this module implements a compatible encoder:
 * frame = the standard 56-bit frame plus 3 extension bytes that are NOT
   obfuscated; byte 7 acts as a repeat counter,
 * an additional 4-bit checksum over the extension bytes,
-* TX preamble: 12 hardware sync pulses on the first frame (after the
-  wake-up pulse), 14 on repeats; inter-frame silence reduced to 15055 us
-  (30415 - 24 * 640),
-* RX: frames with 12/13 hardware sync runs (6 pulses, real step-wheel
-  remotes) or more than 17 runs are 80-bit frames.
+* TX preamble: 12 hardware sync pulses (24 mark/space runs) on the first
+  frame after the wake-up pulse, 14 pulses (28 runs) on repeats;
+  inter-frame silence reduced to 15055 us (30415 - 24 * 640),
+* RX: a frame is 80-bit when it carries 12-13 hw-sync runs (6 pulses,
+  real step-wheel remotes) or more than 17 runs (our own 24/28-run TX).
 
-A decoder for raw OOK timings (Python twin of the ESPHome ``rts_gateway``
-external component) handles both frame lengths and is used by tests to
-validate the algorithms against encoder output.
+``decode_timings`` is the production RX path: it decodes the raw OOK
+timings forwarded by the gateway's ``radio_frequency`` receiver entity,
+for both frame lengths, and is tested against the encoder output.
 """
 
 from __future__ import annotations
@@ -173,8 +173,9 @@ def _extension(command: SomfyCommand, repeat: int, step_size: int) -> tuple[int,
     """Return (ctrl_nibble, b7, b8, b9) for an 80-bit frame.
 
     ``repeat`` is the frame index in the burst (0 = first frame). The b7
-    repeat counter increases by 4 per repeated frame
-    (``encode80Byte7``).
+    repeat counter increases by 4 per repeated frame; the wrap
+    (``repeat -= 15`` past 255) matches the reference ``encode80Byte7``
+    of ESPSomfy-RTS byte for byte.
     """
     if command in (SomfyCommand.STEP_UP, SomfyCommand.STEP_DOWN):
         step = step_size if step_size > 0 else 1
@@ -301,6 +302,7 @@ class RTSFrame:
     command: SomfyCommand | None
     bits: int = FRAME_BITS
     step: int = 0
+    command_code: int = 0
 
 
 def _within(duration: int, expected: int, tolerance_pct: int) -> bool:
@@ -469,6 +471,13 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
 
         control = frame[1] >> 4
         command, step = _translate_control(control, frame, bits)
+        # Command byte: raw control nibble, extended on 80-bit MY/Step frames.
+        command_code = control
+        if bits == FRAME_BITS_80:
+            if control == BUTTON_MY:
+                command_code |= (frame[8] & 0x0F) << 4
+            elif control == STEP_CTRL:
+                command_code |= (frame[8] & 0x08) << 4
         return RTSFrame(
             address=(frame[4] << 16) | (frame[5] << 8) | frame[6],
             control=control,
@@ -476,5 +485,6 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
             command=command,
             bits=bits,
             step=step,
+            command_code=command_code,
         )
     return None

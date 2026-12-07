@@ -88,12 +88,37 @@ def no_member_frame_gap(monkeypatch):
     monkeypatch.setattr(cover, "GROUP_MEMBER_FRAME_GAP_S", 0)
 
 
+@pytest.fixture(autouse=True)
+def no_rx_trackers(monkeypatch):
+    """Record the rx_handler interval/state trackers instead of scheduling them."""
+    from types import SimpleNamespace
+
+    from custom_components.rts_gateway import rx_handler
+
+    intervals: list = []
+    state_tracks: list = []
+
+    def fake_interval(hass, action, interval):
+        intervals.append(action)
+        return lambda: None
+
+    def fake_states(hass, entity_ids, action):
+        state_tracks.append((list(entity_ids), action))
+        return lambda: None
+
+    monkeypatch.setattr(rx_handler, "async_track_time_interval", fake_interval)
+    monkeypatch.setattr(rx_handler, "async_track_state_change_event", fake_states)
+    return SimpleNamespace(intervals=intervals, state_tracks=state_tracks)
+
+
 @pytest.fixture
 def fake_rf(monkeypatch):
     """Replace the rf helpers with a recorder."""
     fake = FakeRF()
     monkeypatch.setattr(rf, "async_send_command", fake.async_send_command)
     monkeypatch.setattr(rf, "get_transmitters", fake.get_transmitters)
+    monkeypatch.setattr(rf, "get_receivers", fake.get_receivers)
+    monkeypatch.setattr(rf, "subscribe_receiver", fake.subscribe_receiver)
     return fake
 
 

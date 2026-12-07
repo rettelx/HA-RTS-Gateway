@@ -222,6 +222,9 @@ __marimo__/
 managed_components/
 .pio/
 
+# Local scratchpad
+scratchpad/
+
 # Credentials
 secrets.yaml
 

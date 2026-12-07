@@ -354,6 +354,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         # target (the safety tick is only a net).
         self._stop_timer: Callable[[], None] | None = None
         self._group_stop_retries = 0
+        self._stop_in_flight = False  # a stop frame is already being sent
         # Set on removal: an in-flight timer callback must not send radio
         # or write state afterwards.
         self._removed = False
@@ -551,6 +552,8 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             try:
                 await self._async_stop_at_target()
             except HomeAssistantError as err:
+                if self._removed or self._position_estimator.started_at != started:
+                    return  # superseded while sending: leave the new budget alone
                 self._group_stop_retries += 1
                 if self._group_stop_retries >= GROUP_STOP_MAX_RETRIES:
                     _LOGGER.warning(
@@ -720,18 +723,29 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._notify_parent_groups()
 
     async def _async_stop_at_target(self) -> None:
-        """Stop the motor at an intermediate position."""
-        if (
-            self._stop_method == STOP_METHOD_PULSE
-            and self._position_estimator.direction == "down"
-        ):
-            # Motors without MY support: a brief press of the opposite
-            # direction stops the movement (standard RTS behavior).
-            await self._async_send_command(SomfyCommand.UP)
-        elif self._stop_method == STOP_METHOD_PULSE:
-            await self._async_send_command(SomfyCommand.DOWN)
-        else:
-            await self._async_send_command(SomfyCommand.STOP)
+        """Stop the motor at an intermediate position.
+
+        The stop timer and the safety tick can both reach this point
+        for the same movement: the flag makes the second one a no-op
+        instead of sending a duplicate STOP frame.
+        """
+        if self._stop_in_flight:
+            return
+        self._stop_in_flight = True
+        try:
+            if (
+                self._stop_method == STOP_METHOD_PULSE
+                and self._position_estimator.direction == "down"
+            ):
+                # Motors without MY support: a brief press of the opposite
+                # direction stops the movement (standard RTS behavior).
+                await self._async_send_command(SomfyCommand.UP)
+            elif self._stop_method == STOP_METHOD_PULSE:
+                await self._async_send_command(SomfyCommand.DOWN)
+            else:
+                await self._async_send_command(SomfyCommand.STOP)
+        finally:
+            self._stop_in_flight = False
 
     async def _async_movement_tick(self, now: datetime) -> None:
         """Safety tick: stop the movement when the target is reached.
@@ -766,6 +780,8 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                 try:
                     await self._async_stop_at_target()
                 except HomeAssistantError as err:
+                    if self._removed or estimator.started_at != started:
+                        return  # superseded while sending: leave the new budget alone
                     self._group_stop_retries += 1
                     if self._group_stop_retries < GROUP_STOP_MAX_RETRIES:
                         _LOGGER.warning(
@@ -919,7 +935,13 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                 for index, (member, display, slot, _stop_slot) in enumerate(
                     pending
                 ):
-                    queue_delay = queue_delay_s
+                    # The outer group's queue delay only shares the air
+                    # lock with members on the same transmitter.
+                    queue_delay = (
+                        queue_delay_s
+                        if member._transmitter_id == self._transmitter_id
+                        else 0.0
+                    )
                     for j in range(index + 1, len(pending)):
                         if (
                             pending[j][0]._transmitter_id
@@ -932,11 +954,22 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                             == member._transmitter_id
                         ):
                             queue_delay += pending[j][3]
-                    await member.async_set_cover_position(
-                        position=display,
-                        frame_repeats=GROUP_MEMBER_FRAME_REPEATS,
-                        queue_delay_s=queue_delay,
-                    )
+                    try:
+                        await member.async_set_cover_position(
+                            position=display,
+                            frame_repeats=GROUP_MEMBER_FRAME_REPEATS,
+                            queue_delay_s=queue_delay,
+                        )
+                    except HomeAssistantError as err:
+                        # One member failing (e.g. its gateway is down) must
+                        # not abort the whole group: the remaining members
+                        # still get their direction frame.
+                        _LOGGER.warning(
+                            "Failed to command group member %s: %s",
+                            member.entity_id,
+                            err,
+                        )
+                        continue
                     if index < len(pending) - 1:
                         # Hold out for the burst to clear the air
                         # before queuing the next member.
@@ -948,6 +981,18 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                 return
         current = self._position_estimator.position
         if target == current:
+            if self._position_estimator.is_moving:
+                # Asked for the position the cover is passing through:
+                # stop here instead of running on to the old target.
+                await self._async_stop_at_target()
+                if self._removed:
+                    return
+                self._position_estimator.stop_at(target)
+                self._stop_tracking()
+                if self._is_group:
+                    self._stop_members_tracking()
+                self.async_write_ha_state()
+                self._notify_parent_groups()
             return
         direction = "up" if target > current else "down"
         repeats = frame_repeats or DEFAULT_FRAME_REPEATS
@@ -1410,23 +1455,32 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         slightly under-measured duration still lets the motor reach
         its stop before the return move.
         """
-        start_position = self.current_cover_position
-        if start_position <= 50:
-            await self.async_close_cover()
-            # The estimator holds the configured travel time, or the
-            # slowest member's for a group (anchored by the move).
-            travel_ms = self._position_estimator.close_time_ms
-        else:
-            await self.async_open_cover()
-            travel_ms = self._position_estimator.open_time_ms
-        await asyncio.sleep(travel_ms / 1000 * 1.3 + 1)
-        if self._removed:
+        try:
+            start_position = self.current_cover_position
+            if start_position <= 50:
+                await self.async_close_cover()
+                # The estimator holds the configured travel time, or the
+                # slowest member's for a group (anchored by the move).
+                travel_ms = self._position_estimator.close_time_ms
+            else:
+                await self.async_open_cover()
+                travel_ms = self._position_estimator.open_time_ms
+            await asyncio.sleep(travel_ms / 1000 * 1.3 + 1)
+            if self._removed:
+                return
+            if self._is_group:
+                self._stop_members_tracking()
+            # Back to where the cover was before the recalibration.
+            if start_position != self.current_cover_position:
+                await self.async_set_cover_position(position=start_position)
+        except HomeAssistantError as err:
+            # The task is fire-and-forget: log instead of letting the
+            # exception surface as "Task exception was never retrieved".
+            _LOGGER.warning("Recalibration of %s failed: %s", self.entity_id, err)
+            self._recal_task = None
             return
-        if self._is_group:
-            self._stop_members_tracking()
-        # Back to where the cover was before the recalibration.
-        if start_position != self.current_cover_position:
-            await self.async_set_cover_position(position=start_position)
+        # CancelledError propagates without resetting: the unload path
+        # owns the reference then.
         self._recal_task = None
 
     def _apply_rx_step(self, up: bool) -> None:
@@ -1604,6 +1658,8 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         repeat: int = 1,
     ) -> None:
         """Update the state from a received RTS frame (physical remote)."""
+        if self._removed:
+            return  # defensive: removal pops the dispatch registry first
         if self._invert and command is not None:
             # The motor runs upside down: swap the button semantics.
             command = _INVERT_COMMANDS.get(command, command)

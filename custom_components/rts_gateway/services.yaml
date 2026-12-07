@@ -5,6 +5,7 @@ link_remote:
       selector:
         entity:
           integration: rts_gateway
+          domain: [cover, switch, light]
     remote_address:
       required: true
       selector:
@@ -17,6 +18,7 @@ unlink_remote:
       selector:
         entity:
           integration: rts_gateway
+          domain: [cover, switch, light]
     remote_address:
       required: true
       selector:

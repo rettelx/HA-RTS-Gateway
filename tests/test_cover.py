@@ -175,6 +175,31 @@ def test_set_cover_position(hass, fake_rf, no_timer):
     asyncio.run(scenario())
 
 
+def test_set_cover_position_to_current_while_moving_stops_here(
+    hass, fake_rf, no_timer
+):
+    """Pendant un mouvement, demander la position courante envoie un
+    STOP et fige la cible ici, au lieu de poursuivre vers l'ancienne
+    cible (regression: l'ancien code ne faisait rien du tout)."""
+
+    async def scenario():
+        # Long travel time: the live position stays put during the test.
+        entity = build_cover(hass, open_time_ms=600000, close_time_ms=600000)
+        await entity.async_added_to_hass()
+
+        await entity.async_set_cover_position(position=50)
+        assert entity.is_closing is True
+        count = len(fake_rf.sent)
+
+        await entity.async_set_cover_position(position=entity.current_cover_position)
+        assert len(fake_rf.sent) == count + 1
+        assert fake_rf.sent[-1]["command"] == "STOP"
+        assert not entity._position_estimator.is_moving
+        assert entity.is_closing is None
+
+    asyncio.run(scenario())
+
+
 def test_set_position_near_end_stop_schedules_precise_stop(
     hass, fake_rf, no_timer, no_call_later, monkeypatch
 ):
@@ -620,7 +645,7 @@ def test_rx_press_repeats_forwarded_once(hass, monkeypatch):
         entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 15)
         assert entity._press["count"] == 15
         await asyncio.sleep(0.2)
-        assert entity._tilt_track is not None or entity.is_opening is None
+        assert entity._tilt_track is not None
 
     asyncio.run(scenario())
 
@@ -2440,9 +2465,11 @@ def test_physical_my_press_tracks_native_favorite(hass, fake_rf, no_timer, monke
     un volet en mode natif (simulate_my desactive) démarre le suivi vers
     sa position favorite au lieu de geler l'estimation."""
     async def scenario():
-        from homeassistant.core import Event
+        from homeassistant.components.radio_frequency import (
+            RadioFrequencyReceivedSignal,
+        )
 
-        from custom_components.rts_gateway.const import RX_EVENT
+        from custom_components.rts_gateway.protocols import build_command
         from custom_components.rts_gateway.rx_handler import SomfyRTSRxHandler
 
         monkeypatch.setattr(cover_module, "TILT_PRESS_END_S", 0.05)
@@ -2457,10 +2484,8 @@ def test_physical_my_press_tracks_native_favorite(hass, fake_rf, no_timer, monke
         handler.async_setup()
 
         assert entity.current_cover_position == 100
-        handler._handle_event(Event(RX_EVENT, {
-            "address": "00500002", "command": "1", "rolling_code": "7",
-            "device": "gw", "step": "0", "bits": "56",
-        }))
+        timings = build_command(500002, SomfyCommand.MY, 7, frame_repeats=1).get_raw_timings()  # "00500002" is decimal
+        handler._handle_signal("gw", RadioFrequencyReceivedSignal(timings=timings))
         await entity._press_task  # resolution de l'appui
         # La trame est un MY : suivi vers la favorite 30, pas un gel.
         assert entity.is_closing is True

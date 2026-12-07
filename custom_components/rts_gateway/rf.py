@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 
 from homeassistant.components.radio_frequency import (
     ModulationType,
+    RadioFrequencyReceivedSignal,
+    async_get_receivers,
     async_get_transmitters,
+    async_subscribe_receiver,
 )
 from homeassistant.components.radio_frequency import (
     async_send_command as rf_async_send_command,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from rf_protocols import RadioFrequencyCommand
 
@@ -49,6 +53,32 @@ def get_transmitters(hass: HomeAssistant) -> list[str]:
     except HomeAssistantError as err:
         _LOGGER.debug("No compatible RF transmitter: %s", err)
         return []
+
+
+@callback
+def get_receivers(hass: HomeAssistant) -> list[str]:
+    """Return entity IDs of receivers compatible with RTS.
+
+    ``async_get_receivers`` is a callback returning entity ID strings and
+    raises ``HomeAssistantError`` when the component is missing or no
+    receiver exists.
+
+    """
+    try:
+        return async_get_receivers(hass, RTS_FREQUENCY_HZ, ModulationType.OOK)
+    except HomeAssistantError as err:
+        _LOGGER.debug("No compatible RF receiver: %s", err)
+        return []
+
+
+@callback
+def subscribe_receiver(
+    hass: HomeAssistant,
+    receiver_id: str,
+    signal_callback: Callable[[RadioFrequencyReceivedSignal], None],
+) -> CALLBACK_TYPE:
+    """Subscribe to the raw RF signals received by a receiver entity."""
+    return async_subscribe_receiver(hass, receiver_id, signal_callback)
 
 
 def _build_command(
@@ -162,22 +192,32 @@ async def async_send_command(
         lock = asyncio.Lock()
         tx_state[lock_key] = lock
     async with lock:
-        wait = tx_state.get(f"free_at:{transmitter_id}", 0.0) - time.monotonic()
-        if wait > 0:
-            await asyncio.sleep(wait)
-        if rolling_code is None:
-            rolling_code = await _async_next_rolling_code(hass, address)
-        command_obj = _build_command(
-            address, command, rolling_code, protocol, frame_repeats, step_size
-        )
-        air_s = _air_time_s(command_obj)
-        await rf_async_send_command(hass, transmitter_id, command_obj)
-        now = time.monotonic()
-        tx_state[f"free_at:{transmitter_id}"] = now + air_s + TX_GAP_S
-        recent_tx = hass.data.setdefault(DOMAIN, {}).setdefault("recent_tx", {})
-        recent_tx[(address, rolling_code)] = now + air_s + TX_LOOPBACK_MARGIN_S
-        if len(recent_tx) > 256:
-            for key, until in list(recent_tx.items()):
-                if now >= until:
-                    del recent_tx[key]
+        # Per-address lock as well: the same address can be configured on
+        # two transmitters (two gateways); without it the two gateways
+        # could air their bursts out of rolling-code order and the motor
+        # would drop the lower code (anti-replay window). Lock order is
+        # always transmitter -> address, so no deadlock.
+        addr_lock = tx_state.get(f"addr:{address}")
+        if addr_lock is None:
+            addr_lock = asyncio.Lock()
+            tx_state[f"addr:{address}"] = addr_lock
+        async with addr_lock:
+            wait = tx_state.get(f"free_at:{transmitter_id}", 0.0) - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            if rolling_code is None:
+                rolling_code = await _async_next_rolling_code(hass, address)
+            command_obj = _build_command(
+                address, command, rolling_code, protocol, frame_repeats, step_size
+            )
+            air_s = _air_time_s(command_obj)
+            await rf_async_send_command(hass, transmitter_id, command_obj)
+            now = time.monotonic()
+            tx_state[f"free_at:{transmitter_id}"] = now + air_s + TX_GAP_S
+            recent_tx = hass.data.setdefault(DOMAIN, {}).setdefault("recent_tx", {})
+            recent_tx[(address, rolling_code)] = now + air_s + TX_LOOPBACK_MARGIN_S
+            if len(recent_tx) > 256:
+                for key, until in list(recent_tx.items()):
+                    if now >= until:
+                        del recent_tx[key]
     return rolling_code

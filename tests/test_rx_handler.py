@@ -8,14 +8,15 @@ from unittest.mock import MagicMock
 
 from conftest import make_runtime_data
 from fakes import FakeConfigEntry
-from homeassistant.core import Event
+from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
 
 from custom_components.rts_gateway.const import (
     DOMAIN,
-    RX_EVENT,
     TX_LOOPBACK_MARGIN_S,
     SomfyCommand,
 )
+from custom_components.rts_gateway.protocols import build_80bit_timings
+from custom_components.rts_gateway.protocols import rts as rts_proto
 from custom_components.rts_gateway.rx_handler import SomfyRTSRxHandler
 
 
@@ -48,20 +49,119 @@ def make_handler(hass, entities=(), sensors=()):
     return SomfyRTSRxHandler(hass)
 
 
-def fire(handler, *, address, command, rolling_code, device="gw", step=0):
-    handler._handle_event(
-        Event(RX_EVENT, {"address": str(address), "command": str(command),
-                         "rolling_code": str(rolling_code), "device": device,
-                         "step": str(step)})
-    )
+def encode56(address, control, rolling_code):
+    """Encode a raw 56-bit RTS frame with an arbitrary control nibble."""
+    plain = bytearray(7)
+    plain[0] = 0xA7
+    plain[1] = (control & 0xF) << 4
+    plain[2] = (rolling_code >> 8) & 0xFF
+    plain[3] = rolling_code & 0xFF
+    plain[4] = (address >> 16) & 0xFF
+    plain[5] = (address >> 8) & 0xFF
+    plain[6] = address & 0xFF
+    frame = rts_proto._build_frame_from_bytes(plain)
+    timings: list[int] = []
+
+    def add(us):
+        if timings and (us > 0) == (timings[-1] > 0):
+            timings[-1] += us
+        else:
+            timings.append(us)
+
+    add(rts_proto.WAKEUP_MARK_US)
+    add(-rts_proto.WAKEUP_SPACE_US)
+    for _ in range(2):
+        add(rts_proto.HW_SYNC_US)
+        add(-rts_proto.HW_SYNC_US)
+    add(rts_proto.SW_SYNC_MARK_US)
+    add(-rts_proto.SW_SYNC_SPACE_US)
+    for b in range(56):
+        if (frame[b // 8] >> (7 - b % 8)) & 1:
+            add(-rts_proto.HALF_BIT_US)
+            add(rts_proto.HALF_BIT_US)
+        else:
+            add(rts_proto.HALF_BIT_US)
+            add(-rts_proto.HALF_BIT_US)
+    add(-rts_proto.INTER_FRAME_GAP_US)
+    return timings
 
 
-def test_setup_and_cleanup_listen_once(hass):
+def fire(handler, *, address, command, rolling_code, device="gw", step=0, bits=56):
+    """Deliver one RTS frame to the handler as a raw RF signal."""
+    if bits == 80:
+        timings = build_80bit_timings(
+            address, SomfyCommand.STEP_UP, rolling_code, step_size=step, frame_repeats=1
+        )
+    else:
+        timings = encode56(address, command, rolling_code)
+    handler._handle_signal(device, RadioFrequencyReceivedSignal(timings=timings))
+
+
+def test_setup_and_cleanup_subscribes_receivers(hass, fake_rf):
     handler = SomfyRTSRxHandler(hass)
     handler.async_setup()
-    assert RX_EVENT in hass.bus.listeners
+
+    assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
     handler.async_cleanup()
-    assert RX_EVENT not in hass.bus.listeners
+
+    assert not fake_rf.subscriptions.get("radio_frequency.test_radio_rx")
+
+
+def test_receiver_appearing_later_gets_subscribed(hass, fake_rf):
+    """Regression: a gateway connecting after HA must not be missed."""
+    fake_rf.receivers = []  # no receiver at setup time
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    assert fake_rf.subscriptions == {}
+
+    # The gateway connects later: its receiver entity is created.
+    fake_rf.receivers = ["radio_frequency.late_rx"]
+    handler._handle_registry_updated(SimpleNamespace(data={"action": "create"}))
+    assert "radio_frequency.late_rx" in fake_rf.subscriptions
+
+    # Re-scanning does not duplicate the subscription.
+    handler._handle_registry_updated(SimpleNamespace(data={"action": "update"}))
+    assert len(fake_rf.subscriptions["radio_frequency.late_rx"]) == 1
+
+    # A vanished receiver is unsubscribed.
+    fake_rf.receivers = []
+    handler._handle_registry_updated(SimpleNamespace(data={"action": "remove"}))
+    assert not fake_rf.subscriptions.get("radio_frequency.late_rx")
+
+
+def test_receiver_recreated_by_reload_gets_resubscribed(hass, fake_rf, no_rx_trackers):
+    """ESPHome entry reload: same entity_id, new entity object, no registry event."""
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
+    assert no_rx_trackers.state_tracks[-1][0] == ["radio_frequency.test_radio_rx"]
+
+    # The old entity object is destroyed (its callback set with it)...
+    fake_rf.subscriptions.clear()
+    # ...and the recreated entity writes its state: the handler resubscribes.
+    _, action = no_rx_trackers.state_tracks[-1]
+    action(
+        SimpleNamespace(
+            data={
+                "entity_id": "radio_frequency.test_radio_rx",
+                "new_state": SimpleNamespace(state="2026-12-03T00:00:00.000+00:00"),
+            }
+        )
+    )
+    assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
+    assert len(fake_rf.subscriptions["radio_frequency.test_radio_rx"]) == 1
+
+
+def test_resync_interval_fires(hass, fake_rf, no_rx_trackers):
+    """The periodic safety net re-syncs subscriptions."""
+    fake_rf.receivers = []
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    assert fake_rf.subscriptions == {}
+
+    fake_rf.receivers = ["radio_frequency.late_rx"]
+    no_rx_trackers.intervals[-1](None)
+    assert "radio_frequency.late_rx" in fake_rf.subscriptions
 
 
 def test_dispatch_matches_own_address(hass):
@@ -147,44 +247,19 @@ def test_step_is_forwarded(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
     # 0x8B (139) is the 80-bit Step Up command byte.
-    fire(handler, address=1000, command=139, rolling_code=5, step=77)
+    fire(handler, address=1000, command=139, rolling_code=5, step=77, bits=80)
     entity.async_update_from_rx.assert_called_once_with(
         SomfyCommand.STEP_UP, 5, "gw", 77, 1
     )
 
 
-def test_malformed_events_are_ignored(hass):
+def test_invalid_timings_are_ignored(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
 
-    handler._handle_event(Event(RX_EVENT, {"command": "2", "rolling_code": "5"}))
-    handler._handle_event(
-        Event(RX_EVENT, {"address": "abc", "command": "2", "rolling_code": "5"})
-    )
-    handler._handle_event(
-        Event(RX_EVENT, {"address": "1000", "command": "x", "rolling_code": "5"})
-    )
+    handler._handle_signal("gw", RadioFrequencyReceivedSignal(timings=[100, -100] * 60))
+    handler._handle_signal("gw", RadioFrequencyReceivedSignal(timings=[]))
     entity.async_update_from_rx.assert_not_called()
-
-    # A non-numeric step is not fatal: the frame is dispatched with step 0.
-    handler._handle_event(
-        Event(RX_EVENT, {"address": "1000", "command": "2", "rolling_code": "5", "step": "bad"})
-    )
-    entity.async_update_from_rx.assert_called_once_with(SomfyCommand.UP, 5, None, 0, 1)
-
-
-def test_recent_tx_is_pruned(hass):
-    """Regression: recent_tx must not grow without bound."""
-    entity = make_entity(address_int=1000)
-    handler = make_handler(hass, entities=[entity])
-    recent_tx = hass.data[DOMAIN].setdefault("recent_tx", {})
-    now = time.monotonic()
-    for i in range(300):
-        recent_tx[(i, i)] = now - 1  # deadline passee
-
-    fire(handler, address=1000, command=2, rolling_code=5)
-    assert len(recent_tx) == 0  # all stale deadlines pruned
-    entity.async_update_from_rx.assert_called_once()
 
 
 # =============================================================================
@@ -220,6 +295,27 @@ def test_frame_event_fired_once_per_press(hass):
     assert len(events) == 1
 
 
+def test_long_press_spanning_ttl_fires_one_event_and_keeps_count(hass, monkeypatch):
+    """Regression: a press whose frames span more than RX_DUPLICATE_TTL
+    on air (long PROG/SETMY presses) must not be re-counted as a new
+    press: one event, and the repeat count keeps growing."""
+    from custom_components.rts_gateway.const import EVENT_FRAME, RX_DUPLICATE_TTL
+
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+    for _ in range(6):
+        fire(handler, address=1000, command=2, rolling_code=5)
+        now[0] += RX_DUPLICATE_TTL / 2 + 0.1  # frames ~0.85 s apart, ~5 s total
+
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 1
+    assert entity.async_update_from_rx.call_args_list[-1] == ((
+        SomfyCommand.UP, 5, "gw", 0, 6),)
+
+
 def test_frame_event_gateway_loopback(hass):
     from custom_components.rts_gateway.const import EVENT_FRAME
 
@@ -250,16 +346,12 @@ def test_frame_event_carries_bits_and_step(hass):
     from custom_components.rts_gateway.const import EVENT_FRAME
 
     handler = make_handler(hass, entities=[])
-    handler._handle_event(
-        Event(RX_EVENT, {
-            "address": "1000", "command": "139", "rolling_code": "7",
-            "device": "gw", "step": "42", "bits": "80",
-        })
-    )
+    fire(handler, address=1000, command=139, rolling_code=7, step=42, bits=80)
     events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
     assert events[0]["data"]["bits"] == 80
     assert events[0]["data"]["step"] == 42
     assert events[0]["data"]["command"] == "STEP_UP"
+    assert events[0]["data"]["command_code"] == 139  # 0x8B, as the C++ decoder reported
 
 
 # =============================================================================
@@ -348,18 +440,6 @@ def test_frame_event_gateway_loopback_fired_once_per_press(hass):
     entity.async_update_from_rx.assert_not_called()
 
 
-def test_malformed_bits_falls_back_to_56(hass):
-    """Un champ bits non numerique ne fait pas planter le listener."""
-    from custom_components.rts_gateway.const import EVENT_FRAME
-
-    handler = make_handler(hass, entities=[])
-    handler._handle_event(
-        Event(RX_EVENT, {"address": "1000", "command": "2",
-                         "rolling_code": "5", "bits": "bad"})
-    )
-    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
-    assert len(events) == 1
-    assert events[0]["data"]["bits"] == 56
 
 
 def test_my_button_decodes_as_my(hass):

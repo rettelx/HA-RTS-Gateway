@@ -15,7 +15,7 @@ import asyncio
 import logging
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,6 +45,14 @@ class RollingCodeStore:
             self._data = stored if isinstance(stored, dict) else {"devices": {}}
             self._data.setdefault("devices", {})
         return self._data
+
+    @callback
+    def stored_address_count(self) -> int:
+        """Return how many addresses have a stored rolling code."""
+
+        if self._data is None:
+            return 0
+        return len(self._data.get("devices", {}))
 
     async def async_get(self, address: int) -> int:
         """Get the next rolling code for an address without consuming it."""

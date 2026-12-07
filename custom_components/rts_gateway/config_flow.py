@@ -395,8 +395,25 @@ def group_member_options(
     """Selectable covers and their current group membership."""
     options: list[SelectOptionDict] = []
     current: list[str] = []
+    group_invert = next(
+        (
+            bool(d.get(CONF_INVERT_POSITION, False))
+            for d in devices
+            if str(d.get(CONF_ADDRESS)) == group_address
+        ),
+        False,
+    )
     for i, d in enumerate(devices):
         if str(d.get(CONF_ADDRESS)) == group_address:
+            continue
+        if d.get(CONF_GROUP):
+            # A group is not a device: it cannot be a member of
+            # another group.
+            continue
+        if bool(d.get(CONF_INVERT_POSITION, False)) != group_invert:
+            # Mixed invert scales would make the group anchor run
+            # backwards: the member is not selectable here (the
+            # add/remove services reject it with invert_mismatch).
             continue
         if SomfyDeviceType(str(d.get(CONF_DEVICE_TYPE))) not in COVER_DEVICE_TYPES:
             continue
@@ -553,6 +570,15 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             self._transmitter_id = user_input[CONF_TRANSMITTER_ID]
             # The dropdown filters used transmitters, but a direct
             # submission (or a race between two flows) must abort too.
+            # The unique id is enforced again by the flow manager at
+            # create_entry time: two concurrent flows can no longer both
+            # create an entry on the same transmitter (which would
+            # duplicate the rolling code counters).
+            self.context = {**self.context, "unique_id": self._transmitter_id}
+            await self.async_set_unique_id(
+                self._transmitter_id, raise_on_progress=True
+            )
+            self._abort_if_unique_id_configured()
             self._async_abort_entries_match(
                 {CONF_TRANSMITTER_ID: self._transmitter_id}
             )
@@ -592,6 +618,9 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_transmitters")
         if user_input is not None:
             new_transmitter = user_input[CONF_TRANSMITTER_ID]
+            if new_transmitter != current and new_transmitter in used:
+                # Direct submission of another entry's transmitter.
+                return self.async_abort(reason="already_configured")
             data = dict(entry.data)
             data[CONF_TRANSMITTER_ID] = new_transmitter
             data[CONF_DEVICES] = [
@@ -2059,7 +2088,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         changes if the ESPHome device or entity is renamed.
         """
         current = self.config_entry.data.get(CONF_TRANSMITTER_ID, "")
-        if user_input is not None:
+        if user_input is not None and CONF_TRANSMITTER_ID in user_input:
             self._apply_edits()
             entry = self.config_entry
             new_transmitter = user_input[CONF_TRANSMITTER_ID]
@@ -2079,7 +2108,18 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             self.hass.config_entries.async_update_entry(entry, data=data)
             return self.async_create_entry(title="", data=dict(entry.options or {}))
 
-        transmitters = rf.get_transmitters(self.hass)
+        # One entry per transmitter: exclude the transmitters already
+        # used by other entries (the current one keeps its own).
+        used = {
+            e.data.get(CONF_TRANSMITTER_ID)
+            for e in self.hass.config_entries.async_entries(DOMAIN)
+            if e.entry_id != self.config_entry.entry_id
+        }
+        transmitters = [
+            t
+            for t in rf.get_transmitters(self.hass)
+            if t == current or t not in used
+        ]
         if not transmitters:
             return self.async_show_form(
                 step_id="transmitter",

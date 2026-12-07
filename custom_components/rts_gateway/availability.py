@@ -72,6 +72,13 @@ class TransmitterAvailabilityMixin(Entity):
             [self._transmitter_id],
             self._async_transmitter_changed,
         )
+        self._last_transmitter_available = transmitter_available(
+            self._hass, self._transmitter_id
+        )
+        if not self._last_transmitter_available:
+            # The entity starts already-unavailable: no state-change event
+            # will fire until the transmitter comes back, log it now.
+            _LOGGER.warning("%s: RF transmitter is unavailable", self.entity_id)
 
     async def async_will_remove_from_hass(self) -> None:
         """Stop tracking the transmitter state."""

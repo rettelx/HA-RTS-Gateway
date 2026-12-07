@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feature/**"]
   pull_request:
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements_test.txt
       - name: Tests
-        run: pytest tests/ -q
+        run: pytest tests/ -q --cov=custom_components/rts_gateway --cov-report=term --cov-fail-under=96
       - name: Strict typing
         run: mypy custom_components/rts_gateway
       - name: Lint
