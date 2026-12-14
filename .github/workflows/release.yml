@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  zip-release:
+    name: Build and upload rts_gateway.zip
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check manifest.json version matches the release tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          MANIFEST_VERSION="$(python -c "import json; print(json.load(open('custom_components/rts_gateway/manifest.json'))['version'])")"
+          echo "Release tag: ${TAG} -> expected version ${VERSION}; manifest.json version: ${MANIFEST_VERSION}"
+          if [ "${VERSION}" != "${MANIFEST_VERSION}" ]; then
+            echo "::error::manifest.json version (${MANIFEST_VERSION}) does not match release tag (${TAG})"
+            exit 1
+          fi
+
+      - name: Create rts_gateway.zip (integration content at the zip root)
+        run: |
+          cd custom_components/rts_gateway
+          zip -r "${GITHUB_WORKSPACE}/rts_gateway.zip" . -x "*__pycache__*" -x "*.pyc"
+          cd "${GITHUB_WORKSPACE}"
+
+      - name: Check zip structure
+        run: |
+          echo "Zip content:"
+          unzip -Z1 rts_gateway.zip
+          unzip -Z1 rts_gateway.zip | grep -Fxq "manifest.json" || { echo "::error::manifest.json is missing at the zip root"; exit 1; }
+          if unzip -Z1 rts_gateway.zip | grep -q "^custom_components/"; then
+            echo "::error::zip must not contain a custom_components/ prefix"
+            exit 1
+          fi
+
+      - name: Upload rts_gateway.zip to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: rts_gateway.zip
+
+      - name: Verify the zip asset is attached to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSETS="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name')"
+          echo "Release assets: ${ASSETS}"
+          echo "${ASSETS}" | grep -Fxq "rts_gateway.zip" || { echo "::error::rts_gateway.zip was not found in the release assets"; exit 1; }
