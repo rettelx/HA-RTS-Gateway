@@ -63,7 +63,7 @@
       },
       "pair_result": {
         "title": "🔍 Pairing Result",
-        "description": "Did the motor react to the pairing command (movement, back-and-forth or beeps)? The box is unchecked by default: leave it unchecked if nothing happened, and the command can be sent again.",
+        "description": "Did the motor react to the pairing command (movement, back-and-forth or beeps)? Checked: the device is added to the integration — the pairing is confirmed. Unchecked (default): nothing is saved; you go back to the pairing step and the PROG command can be sent again.",
         "data": {
           "confirm": "The motor reacted"
         }
@@ -173,14 +173,14 @@
       },
       "member_memory": {
         "title": "🔧 Open the motor memory",
-        "description": "The gateway holds a long PROG press on {cover}'s address (about five seconds, until the burst completes): its motor should react with a short back-and-forth jog (memory open). If it does not move, open the memory yourself: hold PROG on a paired remote until the motor jogs, then submit. The pairing press will be sent as soon as you submit.",
+        "description": "The gateway holds a long PROG press on {cover}'s address (about five seconds, until the burst completes): its motor should react with a short back-and-forth jog (memory open). Checked: the group PROG press is sent next. Unchecked: an error is shown and the long press is sent again — if the motor did not move, open the memory yourself (hold PROG on a paired remote until it jogs), then check the box and submit.",
         "data": {
           "jogged": "The motor reacted (memory open)"
         }
       },
       "member_pair_confirm": {
         "title": "✅ Confirm the cover group change",
-        "description": "The {group} PROG press was sent to {cover}: the motor should react again (pairing confirmed). If nothing happened, submit again to resend it.",
+        "description": "The {group} PROG press was sent to {cover}: its motor should react again with a jog. Checked: the membership change is applied ({cover} is added to or removed from {group}). Unchecked: an error is shown and the group PROG press is resent — only check once the motor actually jogged.",
         "data": {
           "paired": "The motor jogged again"
         }
@@ -400,7 +400,7 @@
       },
       "pair_result": {
         "title": "🔍 Pairing Result",
-        "description": "Did the motor react to the pairing command (movement, back-and-forth or beeps)? The box is unchecked by default: leave it unchecked if nothing happened, and the command can be sent again.",
+        "description": "Did the motor react to the pairing command (movement, back-and-forth or beeps)? Checked: the device is added to the integration — the pairing is confirmed. Unchecked (default): nothing is saved; you go back to the pairing step and the PROG command can be sent again.",
         "data": {
           "confirm": "The motor reacted"
         }
@@ -414,12 +414,12 @@
       },
       "remove_device_confirm": {
         "title": "🗑️ Confirm Removal",
-        "description": "Remove {name} (address {address}) from the integration?",
+        "description": "Remove {name} (address {address}) from the integration? The box below is unchecked by default: submitting as-is only removes the device from Home Assistant.",
         "data": {
           "unpair": "Unpair the motor first (guided)"
         },
         "data_description": {
-          "unpair": "Checked: the gateway opens the motor's memory then removes its address — the group addresses it is a member of are unpaired first — it will no longer respond to the gateway. Unchecked (default): the device is only removed from Home Assistant; the motor keeps the gateway address."
+          "unpair": "Checked: the gateway opens the motor's memory (long PROG on its own address), then unpairs each address — the group addresses it belongs to first, then its own — so the motor no longer responds to the gateway or to its groups. Unchecked (default): the device is only removed from Home Assistant; the motor keeps the gateway and group addresses and keeps responding to them."
         }
       },
       "remove_remote": {
@@ -467,14 +467,14 @@
       },
       "member_memory": {
         "title": "🔧 Open the motor memory",
-        "description": "The gateway holds a long PROG press on {cover}'s address (about five seconds, until the burst completes): its motor should react with a short back-and-forth jog (memory open). If it does not move, open the memory yourself: hold PROG on a paired remote until the motor jogs, then submit. The pairing press will be sent as soon as you submit.",
+        "description": "The gateway holds a long PROG press on {cover}'s address (about five seconds, until the burst completes): its motor should react with a short back-and-forth jog (memory open). Checked: the group PROG press is sent next. Unchecked: an error is shown and the long press is sent again — if the motor did not move, open the memory yourself (hold PROG on a paired remote until it jogs), then check the box and submit.",
         "data": {
           "jogged": "The motor reacted (memory open)"
         }
       },
       "member_pair_confirm": {
         "title": "✅ Confirm the cover group change",
-        "description": "The {group} PROG press was sent to {cover}: the motor should react again (pairing confirmed). If nothing happened, submit again to resend it.",
+        "description": "The {group} PROG press was sent to {cover}: its motor should react again with a jog. Checked: the membership change is applied ({cover} is added to or removed from {group}). Unchecked: an error is shown and the group PROG press is resent — only check once the motor actually jogged.",
         "data": {
           "paired": "The motor jogged again"
         }
@@ -488,7 +488,7 @@
       },
       "remove_group_confirm": {
         "title": "🗑️ Confirm the Cover Group Removal",
-        "description": "The group {group} ({count} member(s)) will be removed. With unpairing enabled, each member motor goes through the guided PROG sequence to forget the group address; without it, the motors keep the address but nobody transmits it anymore. Unpairing is unchecked by default.",
+        "description": "Remove the group {group} ({count} member(s))? Both boxes are unchecked by default. 'Confirm the removal' unchecked: nothing changes, you go back to the group selection. Checked with 'Unpair' unchecked: the group is only removed from Home Assistant — the member motors keep the group address in memory. Checked with 'Unpair' checked: each member motor first goes through the guided PROG sequence to forget the group address, then the group is removed.",
         "data": {
           "confirm": "Confirm the removal",
           "unpair": "Unpair the group address from each member"
@@ -496,14 +496,14 @@
       },
       "remove_device_memory": {
         "title": "🔧 Open the motor memory",
-        "description": "The gateway holds a long PROG press on {name}'s address (about five seconds, until the burst completes): its motor should react with a short back-and-forth jog (memory open). If it does not move, open the memory yourself: hold PROG on a paired remote until the motor jogs, then submit. Address currently being unpaired: {target}.",
+        "description": "The gateway holds a long PROG press on {name}'s address (about five seconds, until the burst completes): its motor should react with a short back-and-forth jog (memory open). Checked: the unpair PROG press is sent to the address being removed. Unchecked: an error is shown and the long press is sent again — if the motor did not move, open the memory yourself (hold PROG on a paired remote until it jogs), then check the box and submit. Address currently being unpaired: {target}.",
         "data": {
           "jogged": "The motor jogged (memory open)"
         }
       },
       "remove_device_unpair": {
         "title": "✅ Confirm the unpairing",
-        "description": "The unpair PROG press was sent to {name} for '{target}': the motor should react again (unpair confirmed). If nothing happened, submit again to resend it. When several addresses must be unpaired, the sequence repeats for each one; once the last one is confirmed, the motor no longer responds to the gateway.",
+        "description": "The unpair PROG press was sent to {name} for '{target}': its motor should react again with a jog. Checked: the address '{target}' is forgotten and the sequence moves on to the next address (or the device is removed if it was the last). Unchecked: an error is shown and the unpair PROG press is resent — only check once the motor actually jogged. When several addresses must be unpaired, the sequence repeats for each one; once the last one is confirmed, the motor no longer responds to the gateway.",
         "data": {
           "unpaired": "The motor jogged again (unpaired)"
         }
