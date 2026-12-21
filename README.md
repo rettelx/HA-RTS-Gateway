@@ -100,7 +100,7 @@ On/Off RTS sockets (`switch`), dimmer sockets and light receivers (`light`), sun
 
 ### 🧩 Services and events
 
-About a dozen services (MY position, recalibration, pairing, raw commands…) and a `rts_gateway_frame` event fired for **every decoded frame** — enough to trigger automations from physical remote buttons. See [Services](#-services).
+About a dozen services (MY position, recalibration, pairing, raw commands…) and a `rts_gateway_frame` event fired **once per button press** (on the first frame; the air repeats of a press are not re-reported) — enough to trigger automations from physical remote buttons. See [Services](#-services).
 
 ### 🧪 Testing status
 
@@ -292,7 +292,7 @@ Declare them from the add menu: each sensor exposes two `binary_sensor` entities
 | `send_command` | raw RTS command (UP, DOWN, MY, STOP, PROG, STEP_*) |
 | `send_step_command` | step with explicit size, 1-127 (80 bit) |
 
-Every decoded frame also fires a `rts_gateway_frame` event with `address`, `command`, `rolling_code`, `step`, `bits`, `device` (the `radio_frequency` receiver entity that heard the frame) and `source` (`remote` or `gateway`).
+Each button press fires a single `rts_gateway_frame` event — on the first frame of the press; the air repeats (same rolling code) are not re-reported — with `address`, `command`, `rolling_code`, `step`, `bits`, `device` (the `radio_frequency` receiver entity that heard the frame) and `source` (`remote`, or `gateway` for the loopback of the gateway's own transmissions, which requires a second receiver or an SDR: the example single-CC1101 firmware cannot hear itself while transmitting).
 
 ---
 
@@ -316,7 +316,7 @@ Every decoded frame also fires a `rts_gateway_frame` event with `address`, `comm
 
 - **No motor feedback.** RTS only carries button presses: every position is a time-based estimate. Full open/close commands self-verify at the end stop, but anything in between drifts slowly with each interrupted or unheard press. Schedule a nightly `recalibrate` to re-anchor the estimate (see [Position drift](#position-drift)).
 - **Noisy 433 MHz band**: every raw burst the gateway's receiver captures (including non-RTS noise from neighbors' devices) is forwarded to HA and decoded there; bursts that fail the RTS sync/checksum are dropped silently. On a very noisy band this adds event-loop work.
-- **A transmission can fail silently.** The gateway's radio pair (the ESPHome/CC1101 combo of the example firmware) can accept a command and radiate nothing (see the wiring warning in `esphome.yaml`). Symptom: the integration logs the command, the shutter does not move, and no `rts_gateway_frame` loopback with `source: gateway` follows. If a shutter regularly misses commands, check the radio power supply, the antenna and the two-pin wiring.
+- **A transmission can fail silently.** The gateway's radio pair (the ESPHome/CC1101 combo of the example firmware) can accept a command and radiate nothing (see the wiring warning in `esphome.yaml`). **The primary diagnostic is the motor's real reaction**: the integration logs the command, but the shutter does not move. Do not rely on the `rts_gateway_frame` loopback (`source: gateway`) with the example firmware: it switches a single CC1101 between TX and RX around each burst (`on_transmit`/`on_complete` in `esphome.yaml`), so the radio **cannot hear its own transmissions** — a loopback event only appears with a second receiver (another gateway) or an SDR, and its absence proves nothing. If a shutter regularly misses commands, check the radio power supply, the antenna and the two-pin wiring.
 
 ---
 
@@ -351,7 +351,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -m ruff check tests custom_components/rts_gateway
 ```
 
-Strict typing (Platinum checklist), 97 % coverage (gated in CI) — configuration in `mypy.ini`. A GitHub Actions CI runs on every push: tests, typing, lint, ESPHome configuration validation (of the example firmware) and HACS validation (see `.github/workflows/`).
+Strict typing (Platinum checklist), 96 % coverage (gated in CI) — configuration in `mypy.ini`. A GitHub Actions CI runs on every push: tests, typing, lint, ESPHome configuration validation (of the example firmware) and HACS validation (see `.github/workflows/`).
 
 ### Architecture (shown with the example ESPHome firmware)
 
