@@ -414,12 +414,12 @@
       },
       "remove_device_confirm": {
         "title": "🗑️ Confirmer le retrait",
-        "description": "Retirer {name} (adresse {address}) de l'intégration ? La case ci-dessous est décochée par défaut : valider ainsi ne retire l'appareil que de Home Assistant.",
+        "description": "Retirer {name} (adresse {address}) de Home Assistant ? Lis le texte sous la case avant de valider : c'est lui qui décide de ce qui arrive au moteur.",
         "data": {
           "unpair": "Désappairer d'abord le moteur (guidé)"
         },
         "data_description": {
-          "unpair": "Cochée : la passerelle ouvre la mémoire du moteur (PROG long sur sa propre adresse), puis désappaire chaque adresse — d'abord celles des groupes dont il est membre, puis la sienne — le moteur ne répondra plus à la passerelle ni à ses groupes. Décochée (par défaut) : l'appareil est seulement retiré de Home Assistant ; le moteur garde les adresses de la passerelle et des groupes et continue d'y répondre."
+          "unpair": "Décochée (par défaut) : seul le volet disparaît de Home Assistant. Le moteur garde les adresses de la passerelle et des groupes : il bougera encore avec les ordres du groupe (ex. « Tous »). Cochée : la passerelle exécute d'abord le désappairage guidé (adresses des groupes, puis adresse propre) — le moteur les oublie et ne répondra plus à la passerelle ni aux groupes — puis le volet est retiré. Les télécommandes physiques ne sont pas concernées."
         }
       },
       "remove_remote": {
