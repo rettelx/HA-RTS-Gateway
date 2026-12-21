@@ -63,7 +63,7 @@
       },
       "pair_result": {
         "title": "🔍 Résultat de l'appairage",
-        "description": "Le moteur a-t-il réagi à la commande d'appairage (mouvement, va-et-vient ou bips) ? Cochée : l'appareil est ajouté à l'intégration — l'appairage est confirmé. Décochée (par défaut) : rien n'est enregistré ; vous revenez à l'étape d'appairage et la commande PROG peut être renvoyée.",
+        "description": "Le moteur a-t-il réagi à la commande d'appairage (mouvement, va-et-vient ou bips) ?\n\n**Cochée :** l'appareil est ajouté à l'intégration — l'appairage est confirmé.\n\n**Décochée (par défaut) :** rien n'est enregistré ; vous revenez à l'étape d'appairage et la commande PROG peut être renvoyée.",
         "data": {
           "confirm": "Le moteur a réagi"
         }
@@ -173,14 +173,14 @@
       },
       "member_memory": {
         "title": "🔧 Ouverture de la mémoire du moteur",
-        "description": "La passerelle maintient un appui PROG long sur l'adresse de {cover} (environ cinq secondes, le temps que la salve se termine) : son moteur doit réagir par un petit va-et-vient (mémoire ouverte). Cochée : l'appui PROG du groupe est envoyé ensuite. Décochée : une erreur s'affiche et l'appui long est renvoyé — si le moteur n'a pas bougé, ouvrez la mémoire vous-même (maintenez PROG sur une télécommande appairée jusqu'à ce qu'il réagisse), puis cochez la case et validez.",
+        "description": "La passerelle maintient un appui PROG long sur l'adresse de {cover} (environ cinq secondes, le temps que la salve se termine) : son moteur doit réagir par un petit va-et-vient (mémoire ouverte).\n\n**Cochée :** l'appui PROG du groupe est envoyé ensuite.\n\n**Décochée :** une erreur s'affiche et l'appui long est renvoyé. Si le moteur n'a pas bougé, ouvrez la mémoire vous-même (maintenez PROG sur une télécommande appairée jusqu'à ce qu'il réagisse), puis cochez la case et validez.",
         "data": {
           "jogged": "Le moteur a réagi (mémoire ouverte)"
         }
       },
       "member_pair_confirm": {
         "title": "✅ Confirmer la modification du groupe de volets",
-        "description": "L'appui PROG du groupe {group} a été envoyé à {cover} : son moteur doit réagir à nouveau par un va-et-vient. Cochée : la modification d'appartenance est appliquée ({cover} est ajouté à ou retiré de {group}). Décochée : une erreur s'affiche et l'appui PROG du groupe est renvoyé — ne cochez que lorsque le moteur a réellement réagi.",
+        "description": "L'appui PROG du groupe {group} a été envoyé à {cover} : son moteur doit réagir à nouveau par un va-et-vient.\n\n**Cochée :** la modification d'appartenance est appliquée ({cover} est ajouté à ou retiré de {group}).\n\n**Décochée :** une erreur s'affiche et l'appui PROG du groupe est renvoyé — ne cochez que lorsque le moteur a réellement réagi.",
         "data": {
           "paired": "Le moteur a réagi (appairage confirmé)"
         }
@@ -400,7 +400,7 @@
       },
       "pair_result": {
         "title": "🔍 Résultat de l'appairage",
-        "description": "Le moteur a-t-il réagi à la commande d'appairage (mouvement, va-et-vient ou bips) ? Cochée : l'appareil est ajouté à l'intégration — l'appairage est confirmé. Décochée (par défaut) : rien n'est enregistré ; vous revenez à l'étape d'appairage et la commande PROG peut être renvoyée.",
+        "description": "Le moteur a-t-il réagi à la commande d'appairage (mouvement, va-et-vient ou bips) ?\n\n**Cochée :** l'appareil est ajouté à l'intégration — l'appairage est confirmé.\n\n**Décochée (par défaut) :** rien n'est enregistré ; vous revenez à l'étape d'appairage et la commande PROG peut être renvoyée.",
         "data": {
           "confirm": "Le moteur a réagi"
         }
@@ -414,12 +414,12 @@
       },
       "remove_device_confirm": {
         "title": "🗑️ Confirmer le retrait",
-        "description": "Retirer {name} (adresse {address}) de Home Assistant ? Lis le texte sous la case avant de valider : c'est lui qui décide de ce qui arrive au moteur.",
+        "description": "Retirer {name} (adresse {address}) de Home Assistant ?\n\nLis le texte sous la case avant de valider : c'est lui qui décide de ce qui arrive au moteur.",
         "data": {
           "unpair": "Désappairer d'abord le moteur (guidé)"
         },
         "data_description": {
-          "unpair": "Décochée (par défaut) : seul le volet disparaît de Home Assistant. Le moteur garde les adresses de la passerelle et des groupes : il bougera encore avec les ordres du groupe (ex. « Tous »). Cochée : la passerelle exécute d'abord le désappairage guidé (adresses des groupes, puis adresse propre) — le moteur les oublie et ne répondra plus à la passerelle ni aux groupes — puis le volet est retiré. Les télécommandes physiques ne sont pas concernées."
+          "unpair": "**Décochée (par défaut) :** seul le volet disparaît de Home Assistant. Le moteur garde les adresses de la passerelle et des groupes : il bougera encore avec les ordres du groupe (ex. « Tous »).\n\n**Cochée :** la passerelle exécute d'abord le désappairage guidé (adresses des groupes, puis adresse propre) — le moteur les oublie et ne répondra plus à la passerelle ni aux groupes — puis le volet est retiré. Les télécommandes physiques ne sont pas concernées."
         }
       },
       "remove_remote": {
@@ -467,14 +467,14 @@
       },
       "member_memory": {
         "title": "🔧 Ouverture de la mémoire du moteur",
-        "description": "La passerelle maintient un appui PROG long sur l'adresse de {cover} (environ cinq secondes, le temps que la salve se termine) : son moteur doit réagir par un petit va-et-vient (mémoire ouverte). Cochée : l'appui PROG du groupe est envoyé ensuite. Décochée : une erreur s'affiche et l'appui long est renvoyé — si le moteur n'a pas bougé, ouvrez la mémoire vous-même (maintenez PROG sur une télécommande appairée jusqu'à ce qu'il réagisse), puis cochez la case et validez.",
+        "description": "La passerelle maintient un appui PROG long sur l'adresse de {cover} (environ cinq secondes, le temps que la salve se termine) : son moteur doit réagir par un petit va-et-vient (mémoire ouverte).\n\n**Cochée :** l'appui PROG du groupe est envoyé ensuite.\n\n**Décochée :** une erreur s'affiche et l'appui long est renvoyé. Si le moteur n'a pas bougé, ouvrez la mémoire vous-même (maintenez PROG sur une télécommande appairée jusqu'à ce qu'il réagisse), puis cochez la case et validez.",
         "data": {
           "jogged": "Le moteur a réagi (mémoire ouverte)"
         }
       },
       "member_pair_confirm": {
         "title": "✅ Confirmer la modification du groupe de volets",
-        "description": "L'appui PROG du groupe {group} a été envoyé à {cover} : son moteur doit réagir à nouveau par un va-et-vient. Cochée : la modification d'appartenance est appliquée ({cover} est ajouté à ou retiré de {group}). Décochée : une erreur s'affiche et l'appui PROG du groupe est renvoyé — ne cochez que lorsque le moteur a réellement réagi.",
+        "description": "L'appui PROG du groupe {group} a été envoyé à {cover} : son moteur doit réagir à nouveau par un va-et-vient.\n\n**Cochée :** la modification d'appartenance est appliquée ({cover} est ajouté à ou retiré de {group}).\n\n**Décochée :** une erreur s'affiche et l'appui PROG du groupe est renvoyé — ne cochez que lorsque le moteur a réellement réagi.",
         "data": {
           "paired": "Le moteur a réagi (appairage confirmé)"
         }
@@ -488,7 +488,7 @@
       },
       "remove_group_confirm": {
         "title": "🗑️ Confirmer la suppression du groupe de volets",
-        "description": "Supprimer le groupe {group} ({count} membre(s)) ? Les deux cases sont décochées par défaut. « Confirmer la suppression » décochée : rien ne change, vous revenez à la sélection du groupe. Cochée avec « Désappairer » décochée : le groupe est seulement retiré de Home Assistant — les moteurs membres gardent l'adresse du groupe en mémoire. Cochée avec « Désappairer » cochée : chaque moteur membre passe d'abord par la séquence PROG guidée pour oublier l'adresse du groupe, puis le groupe est supprimé.",
+        "description": "Supprimer le groupe {group} ({count} membre(s)) ? Les deux cases sont décochées par défaut.\n\n**« Confirmer la suppression » décochée :** rien ne change, vous revenez à la sélection du groupe.\n\n**Cochée + « Désappairer » décochée :** le groupe est seulement retiré de Home Assistant — les moteurs membres gardent l'adresse du groupe en mémoire.\n\n**Cochée + « Désappairer » cochée :** chaque moteur membre passe d'abord par la séquence PROG guidée pour oublier l'adresse du groupe, puis le groupe est supprimé.",
         "data": {
           "confirm": "Confirmer la suppression",
           "unpair": "Désappairer l'adresse du groupe de chaque membre"
@@ -496,14 +496,14 @@
       },
       "remove_device_memory": {
         "title": "🔧 Ouverture de la mémoire du moteur",
-        "description": "La passerelle maintient un appui PROG long sur l'adresse de {name} (environ cinq secondes, le temps que la salve se termine) : son moteur doit réagir par un petit va-et-vient (mémoire ouverte). Cochée : l'appui PROG de désappairage est envoyé à l'adresse en cours de retrait. Décochée : une erreur s'affiche et l'appui long est renvoyé — si le moteur n'a pas bougé, ouvrez la mémoire vous-même (maintenez PROG sur une télécommande appairée jusqu'à ce qu'il réagisse), puis cochez la case et validez. Adresse en cours de désappairage : {target}.",
+        "description": "La passerelle maintient un appui PROG long sur l'adresse de {name} (environ cinq secondes, le temps que la salve se termine) : son moteur doit réagir par un petit va-et-vient (mémoire ouverte).\n\n**Cochée :** l'appui PROG de désappairage est envoyé à l'adresse en cours de retrait.\n\n**Décochée :** une erreur s'affiche et l'appui long est renvoyé. Si le moteur n'a pas bougé, ouvrez la mémoire vous-même (maintenez PROG sur une télécommande appairée jusqu'à ce qu'il réagisse), puis cochez la case et validez.\n\nAdresse en cours de désappairage : {target}.",
         "data": {
           "jogged": "Le moteur a réagi (mémoire ouverte)"
         }
       },
       "remove_device_unpair": {
         "title": "✅ Confirmer le désappairage",
-        "description": "L'appui PROG de désappairage a été envoyé à {name} pour « {target} » : son moteur doit réagir à nouveau par un va-et-vient. Cochée : l'adresse « {target} » est oubliée et la séquence passe à l'adresse suivante (ou l'appareil est supprimé s'il s'agissait de la dernière). Décochée : une erreur s'affiche et l'appui PROG de désappairage est renvoyé — ne cochez que lorsque le moteur a réellement réagi. Quand plusieurs adresses doivent être désappairées, la séquence se répète pour chacune ; une fois la dernière confirmée, le moteur ne répondra plus à la passerelle.",
+        "description": "L'appui PROG de désappairage a été envoyé à {name} pour « {target} » : son moteur doit réagir à nouveau par un va-et-vient.\n\n**Cochée :** l'adresse « {target} » est oubliée et la séquence passe à l'adresse suivante (ou l'appareil est supprimé s'il s'agissait de la dernière).\n\n**Décochée :** une erreur s'affiche et l'appui PROG de désappairage est renvoyé — ne cochez que lorsque le moteur a réellement réagi.\n\nQuand plusieurs adresses doivent être désappairées, la séquence se répète pour chacune ; une fois la dernière confirmée, le moteur ne répondra plus à la passerelle.",
         "data": {
           "unpaired": "Le moteur a réagi (désappairage confirmé)"
         }
