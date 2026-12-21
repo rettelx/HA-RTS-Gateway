@@ -562,10 +562,16 @@ frame) and `source`:
 - **A command stops working after using other software** — rolling
   codes desynchronized; re-pair the motor.
 - **Pairing fails** — pairing is transmit-only: the gateway does not
-  need to hear anything. Check that the motor really entered
-  programming mode (it jogs when you hold PROG on a paired remote),
-  then let the wizard send PROG again. If the motor never reacts,
-  check the antenna and the radio power supply.
+  need to hear anything. Holding PROG on your existing remote opens
+  the motor's memory — you see the jog yourself, the gateway does not
+  listen to that press. Check that the motor really entered
+  programming mode, then let the wizard send PROG again. If the motor
+  never reacts, check the antenna and the radio power supply.
+- **The *Link a physical remote* wizard detects no address** — unlike
+  pairing, this flow needs reception: press a button on the remote
+  while the form is displayed, and the gateway must hear the frame.
+  Check that the receiver entity is available, the antenna and the
+  433.42 MHz tuning.
 
 ---
 
