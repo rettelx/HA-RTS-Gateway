@@ -748,6 +748,47 @@ def test_rx_step_updates_tilt(hass):
     assert plain.current_cover_tilt_position is None
 
 
+def test_rx_repeats_do_not_restart_the_estimator(hass, no_timer, monkeypatch):
+    """Les repetitions d'un appui UP ne redemarrent pas le suivi.
+
+    Regression: chaque repetition appelait PositionEstimator.start(),
+    qui reinitialisait started_at et la position de depart (et
+    annulait le timer d'arret precis via _start_tracking).
+    """
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    entity = build_cover(hass)
+    entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 1)
+    assert entity._position_estimator.is_moving
+    started_at = entity._position_estimator.started_at
+
+    # Les repetitions de la meme presse laissent l'estimateur intact.
+    now[0] += 0.3
+    entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 2)
+    now[0] += 0.3
+    entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 3)
+    assert entity._position_estimator.started_at == started_at
+    assert entity._position_estimator.is_moving
+
+    # Un nouveau rolling code est une nouvelle action : nouveau depart.
+    now[0] += 0.3
+    entity.async_update_from_rx(SomfyCommand.UP, 11, "remote", 0, 1)
+    assert entity._position_estimator.started_at == now[0]
+
+
+def test_rx_step_repeats_apply_once(hass):
+    """Les repetitions d'un pas de tilt ne l'appliquent qu'une fois."""
+    entity = build_cover(hass, protocol="rts_80bit", tilt=True, tilt_step_percent=10)
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 5, repeat)
+    assert entity.current_cover_tilt_position == 10
+
+    # Nouveau rolling code : deuxieme pas.
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 5, 1)
+    assert entity.current_cover_tilt_position == 20
+
+
 def test_rx_sensor_updates_alarm_attributes(hass):
     entity = build_cover(hass)
     entity.async_update_sensor_state(0x03, "esphome")

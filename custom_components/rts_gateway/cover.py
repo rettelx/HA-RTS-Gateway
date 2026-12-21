@@ -1657,7 +1657,15 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         step: int = 0,
         repeat: int = 1,
     ) -> None:
-        """Update the state from a received RTS frame (physical remote)."""
+        """Update the state from a received RTS frame (physical remote).
+
+        A physical press is repeated on air with the same rolling code
+        and the RX handler forwards every frame with its repeat count.
+        Raw frames and logical actions are distinguished here: only the
+        first frame of a press (repeat == 1) starts a movement, freezes
+        the estimate or applies a tilt step; the repeats only feed the
+        long-press and timed-tilt detection (_track_remote_press).
+        """
         if self._removed:
             return  # defensive: removal pops the dispatch registry first
         if self._invert and command is not None:
@@ -1691,6 +1699,15 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             # A tilt motor reads a long press as tilt and a short press
             # as lift; resolve once the press ends.
             self._track_remote_press(command, rolling_code, repeat)
+            self.async_write_ha_state()
+            return
+        if repeat > 1:
+            # Repetition of a press whose first frame was already
+            # handled: no new logical action. A repeat must not restart
+            # the movement estimator (it would reset started_at, the
+            # start position and the stop-timer budget), freeze the
+            # estimate again or apply the tilt step once more. Only the
+            # last_rx_* attributes above changed.
             self.async_write_ha_state()
             return
         if command == SomfyCommand.STOP:

@@ -223,6 +223,41 @@ def test_duplicates_are_forwarded_with_their_count(hass):
         SomfyCommand.UP, 6, "gw", 0, 1),)
 
 
+def test_repeated_frames_produce_one_logical_action(hass):
+    """Bout en bout : trois trames RF identiques ne basculent qu'une fois.
+
+    Le handler forward chaque repetition avec son compteur (pour la
+    detection d'appui long), mais l'entite ne doit appliquer qu'une
+    action par presse ; un nouveau rolling code en produit une seconde.
+    """
+    from test_switch import build_switch
+
+    entity = build_switch(hass, toggle_command="UP")
+    handler = make_handler(hass, entities=[entity])
+
+    # Deux trames identiques sur l'air (meme rolling code) : un toggle.
+    # Avant le correctif, un nombre pair de repetitions annulait le
+    # toggle et l'etat revenait a sa valeur initiale.
+    for _ in range(2):
+        fire(handler, address=12345678, command=2, rolling_code=5)
+    assert entity.is_on is True
+
+    # D'autres repetitions de la meme presse : toujours un seul toggle.
+    for _ in range(3):
+        fire(handler, address=12345678, command=2, rolling_code=5)
+    assert entity.is_on is True
+
+    # Nouveau rolling code : nouvel appui, second toggle.
+    fire(handler, address=12345678, command=2, rolling_code=6)
+    assert entity.is_on is False
+
+    # Un evenement rts_gateway_frame par presse, pas par trame.
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 2
+
+
 def test_sensor_frames_update_covers_and_binary_sensors(hass):
     cover = make_entity(address_int=1000, linked=[3000])
     sensor = make_sensor(address_int=3000)

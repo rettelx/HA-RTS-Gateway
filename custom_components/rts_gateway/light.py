@@ -263,15 +263,26 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
         step: int = 0,
         repeat: int = 1,
     ) -> None:
-        """Update the state when a linked remote controls the receiver."""
+        """Update the state when a linked remote controls the receiver.
+
+        A physical press is repeated on air with the same rolling code
+        and the RX handler forwards every frame with its repeat count.
+        Only the first frame of a press (repeat == 1) is a logical
+        action: the repeats must not toggle the state or apply the
+        brightness step again.
+        """
         device_changed = device != self._last_rx_device
         self._last_rx_device = device
-        if command == self._toggle_command:
+        if command == self._toggle_command and repeat == 1:
             self._attr_is_on = not self._attr_is_on
             self.async_write_ha_state()
-        elif self._supports_brightness and command in (
-            SomfyCommand.STEP_UP,
-            SomfyCommand.STEP_DOWN,
+        elif (
+            self._supports_brightness
+            and repeat == 1
+            and command in (
+                SomfyCommand.STEP_UP,
+                SomfyCommand.STEP_DOWN,
+            )
         ):
             step_value = self._brightness_step * 255 // 100
             self._brightness = _clamp(
