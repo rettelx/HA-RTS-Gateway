@@ -351,7 +351,7 @@ python -m venv .venv
 .venv/Scripts/python.exe -m ruff check tests custom_components/rts_gateway
 ```
 
-Strict typing (Platinum checklist), 96 % coverage (gated in CI) — configuration in `mypy.ini`. A GitHub Actions CI runs on every push: tests, typing, lint, ESPHome configuration validation (of the example firmware) and HACS validation (see `.github/workflows/`).
+Strict typing (Platinum checklist), 96 % coverage (gated in CI) — configuration in `mypy.ini`. A GitHub Actions CI runs on every push: tests, typing, lint, ESPHome **compilation of every board variant** in `esphome_boards/` (matrix job, so a new board file is compiled as soon as it is added) and HACS validation (see `.github/workflows/`).
 
 ### Architecture (shown with the example ESPHome firmware)
 

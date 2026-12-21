@@ -25,19 +25,43 @@ jobs:
       - name: Lint
         run: ruff check tests custom_components/rts_gateway
 
+  esphome-boards:
+    name: ESPHome board list
+    runs-on: ubuntu-latest
+    outputs:
+      boards: ${{ steps.list.outputs.boards }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: List the board variants
+        id: list
+        # Every esphome_boards/*.yaml becomes a matrix entry, so a new
+        # board file (e.g. the future ESP32-C6 variant) is compiled
+        # automatically as soon as it is added.
+        run: |
+          echo "boards=$(ls esphome_boards/*.yaml | jq -R . | jq -c -s .)" >> "$GITHUB_OUTPUT"
+
   esphome:
-    name: ESPHome config
+    name: ESPHome ${{ matrix.board }}
+    needs: esphome-boards
+    strategy:
+      fail-fast: false
+      matrix:
+        board: ${{ fromJson(needs.esphome-boards.outputs.boards) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
+          cache: pip
       - name: Install ESPHome
         run: pip install esphome==2026.10.0
       - name: Fill in the secrets template
         run: |
           cp secrets.yaml.example secrets.yaml
           sed -i "s|api_key: .*|api_key: $(python -c 'import base64, os; print(base64.b64encode(os.urandom(32)).decode())')|" secrets.yaml
-      - name: Validate the configuration
-        run: esphome config esphome.yaml
+      - name: Select the board variant
+        run: |
+          sed "s|^  board_package: .*|  board_package: ${{ matrix.board }}|" esphome.yaml > esphome-ci.yaml
+      - name: Compile the configuration
+        run: esphome compile esphome-ci.yaml
