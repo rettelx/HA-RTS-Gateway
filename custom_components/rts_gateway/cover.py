@@ -124,6 +124,9 @@ class PositionEstimator:
         self._direction: str | None = None
         self._target: int | None = None
         self._started_at: float | None = None
+        # True while the motor stops itself at the target (native MY):
+        # the estimate is frozen on the target without any stop frame.
+        self._self_stopping = False
 
     @property
     def position(self) -> int:
@@ -173,6 +176,11 @@ class PositionEstimator:
         return self._started_at
 
     @property
+    def self_stopping(self) -> bool:
+        """Whether the motor stops itself at the target (native MY)."""
+        return self._self_stopping
+
+    @property
     def start_position(self) -> int:
         """Frozen position at which the current movement started."""
         return self._start_position
@@ -195,14 +203,26 @@ class PositionEstimator:
         self._direction = None
         self._target = None
         self._started_at = None
+        self._self_stopping = False
 
-    def start(self, direction: str, target: int | None = None) -> None:
-        """Start tracking a movement."""
+    def start(
+        self,
+        direction: str,
+        target: int | None = None,
+        self_stopping: bool = False,
+    ) -> None:
+        """Start tracking a movement.
+
+        ``self_stopping`` marks a movement the motor completes on its
+        own (native MY): the estimate is frozen on the target when
+        reached, without any radio stop frame.
+        """
         self._position = self.position
         self._start_position = self._position
         self._direction = direction
         self._target = target
         self._started_at = time.monotonic()
+        self._self_stopping = self_stopping
 
     def stop(self) -> None:
         """Stop tracking movement at the current estimated position."""
@@ -211,6 +231,7 @@ class PositionEstimator:
         self._direction = None
         self._target = None
         self._started_at = None
+        self._self_stopping = False
 
     def stop_at(self, target: int) -> None:
         """Stop tracking and snap to an intermediate target.
@@ -224,6 +245,7 @@ class PositionEstimator:
         self._direction = None
         self._target = None
         self._started_at = None
+        self._self_stopping = False
 
 
 async def async_setup_entry(
@@ -534,9 +556,11 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
 
         End stops: the motors run their full course, the movement
         completes when the slowest member reaches the end. An
-        intermediate target (native My): the stop frame goes out once
-        every member estimate reached its target, then the member
-        estimates freeze with the group.
+        intermediate target from set_position: the stop frame goes out
+        once every member estimate reached its target, then the member
+        estimates freeze with the group. A self-stopping movement
+        (native MY): every motor stops itself at its own favorite, the
+        estimates freeze on their targets and no stop frame is sent.
         """
         if self._removed:
             return
@@ -547,7 +571,20 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         ):
             return  # the display tick refreshes the state
         target = self._position_estimator.target
-        if target not in (None, 0, 100):
+        if self._position_estimator.self_stopping:
+            # Native group MY: each member motor stops itself at its own
+            # memorized favorite. Freeze the estimates on their targets;
+            # no radio stop frame: STOP is the MY button on the air, and
+            # a MY heard while stopped re-launches the motors toward
+            # their favorites.
+            if self._removed or self._position_estimator.started_at != started:
+                return
+            if target is not None:
+                self._position_estimator.stop_at(target)
+            else:
+                self._position_estimator.stop()
+            self._stop_members_tracking()
+        elif target not in (None, 0, 100):
             # Intermediate target: the motors must be stopped on the air.
             try:
                 await self._async_stop_at_target()
@@ -643,6 +680,10 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         still on air."""
         self._cancel_stop_timer()
         estimator = self._position_estimator
+        if estimator.self_stopping:
+            # Native MY: the motor stops itself at its memorized
+            # favorite; no stop frame is ever scheduled for it.
+            return
         if not estimator.is_moving or estimator.target in (None, 0, 100):
             return
         travel_ms = (
@@ -768,14 +809,31 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         if self._shadow_tracking and self._position_estimator.reached_target():
             # Mirrored from a group command: the motor stopped with the
             # group, no radio from this member.
-            self._position_estimator.stop()
+            if estimator.self_stopping and estimator.target is not None:
+                # Native MY member: the motor stopped at its own
+                # memorized favorite, snap the estimate on it.
+                estimator.stop_at(estimator.target)
+            else:
+                estimator.stop()
             self._shadow_tracking = False
             self._stop_tracking()
             self.async_write_ha_state()
             self._notify_parent_groups()
         elif self._position_estimator.reached_target():
             target = self._position_estimator.target
-            if target not in (None, 0, 100):
+            if estimator.self_stopping:
+                # Native MY: the motor stops itself at its memorized
+                # favorite. Freeze the estimate on the target; never
+                # send a stop frame here: STOP is the MY button on the
+                # air, and a MY heard while the motor is stopped
+                # re-launches it toward the favorite.
+                if self._removed or estimator.started_at != started:
+                    return
+                if target is not None:
+                    estimator.stop_at(target)
+                else:
+                    estimator.stop()
+            elif target not in (None, 0, 100):
                 # Intermediate target: the motor must be stopped explicitly.
                 try:
                     await self._async_stop_at_target()
@@ -1165,7 +1223,17 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
     def async_stop_group_tracking(self) -> None:
         """Freeze the mirrored group movement on this member."""
         self._shadow_tracking = False
-        self._position_estimator.stop()
+        estimator = self._position_estimator
+        if (
+            estimator.self_stopping
+            and estimator.target is not None
+            and estimator.reached_target()
+        ):
+            # Native MY member frozen by its group: the motor stopped at
+            # its own memorized favorite, snap the estimate on it.
+            estimator.stop_at(estimator.target)
+        else:
+            estimator.stop()
         self._stop_tracking()
         self.async_write_ha_state()
 
@@ -1177,7 +1245,11 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self.async_write_ha_state()
 
     def async_track_group_native_my(self) -> None:
-        """Mirror a native group MY press toward this member's own MY."""
+        """Mirror a native group MY press toward this member's own MY.
+
+        The member motor stops itself at its own memorized favorite:
+        the movement is self-stopping, no stop frame is ever sent.
+        """
         if self._my_position is None:
             return
         if self._my_position == self.current_cover_position:
@@ -1187,7 +1259,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         )
         current = self._position_estimator.position
         self._position_estimator.start(
-            "up" if logical > current else "down", logical
+            "up" if logical > current else "down", logical, self_stopping=True
         )
         self._shadow_tracking = True
         self._start_tracking()
@@ -1391,7 +1463,14 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self.async_write_ha_state()
 
     def _native_my_tracking(self) -> None:
-        """Track the estimate toward the native favorite position."""
+        """Track the estimate toward the native favorite position.
+
+        The motor stops itself at its memorized favorite: no stop frame
+        is ever sent for this movement. STOP shares the MY button on the
+        air (protocols/rts.py), and a MY heard while the motor is
+        stopped re-launches it toward the favorite; the safety tick
+        only freezes the estimate on the target.
+        """
         if self._my_position is None:
             return
         target = self._my_position  # display scale
@@ -1401,10 +1480,9 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._anchor_group_estimate()
         current = self._position_estimator.position
         self._position_estimator.start(
-            "up" if logical > current else "down", logical
+            "up" if logical > current else "down", logical, self_stopping=True
         )
         self._start_tracking()
-        self._schedule_stop_timer(DEFAULT_FRAME_REPEATS)
         if self._is_group:
             self._track_members_native_my()
 
