@@ -1551,7 +1551,13 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_remove_device_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm the removal, optionally unpairing the motor."""
+        """Confirm the removal, optionally unpairing the motor.
+
+        The unpair checkbox is unchecked by default: submitting without
+        checking only removes the device from Home Assistant (the motor
+        keeps the gateway address); checking it starts the guided
+        unpairing sequence.
+        """
         devices = self._devices()
         if self._remove_index is None or self._remove_index >= len(devices):
             return await self.async_step_remove_device()
@@ -1563,7 +1569,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         }
         schema = vol.Schema(
             {
-                vol.Optional("unpair", default=True): bool,
+                vol.Optional("unpair", default=False): bool,
             }
         )
         if user_input is not None:
@@ -1995,7 +2001,12 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_remove_group_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm the group removal, optionally unpairing the members."""
+        """Confirm the group removal, optionally unpairing the members.
+
+        Both checkboxes are unchecked by default: the removal must be
+        confirmed explicitly, and the guided unpairing of every member
+        only runs when the user checks it.
+        """
         assert self._group_index is not None
         devices = self._devices()
         group = devices[self._group_index]
@@ -2008,7 +2019,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Required("confirm", default=False): bool,
-                vol.Optional("unpair", default=True): bool,
+                vol.Optional("unpair", default=False): bool,
             }
         )
         if user_input is not None:

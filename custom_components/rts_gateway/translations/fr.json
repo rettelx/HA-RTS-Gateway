@@ -419,7 +419,7 @@
           "unpair": "Désappairer d'abord le moteur (guidé)"
         },
         "data_description": {
-          "unpair": "Coché : la passerelle ouvre la mémoire du moteur puis retire son adresse — au préalable celles de chaque groupe dont il est membre — il ne répondra plus à la passerelle. Décoché : l'appareil est seulement retiré de Home Assistant, le moteur garde l'adresse de la passerelle."
+          "unpair": "Coché : la passerelle ouvre la mémoire du moteur puis retire son adresse — au préalable celles de chaque groupe dont il est membre — il ne répondra plus à la passerelle. Décoché (par défaut) : l'appareil est seulement retiré de Home Assistant, le moteur garde l'adresse de la passerelle."
         }
       },
       "remove_remote": {
@@ -488,7 +488,7 @@
       },
       "remove_group_confirm": {
         "title": "🗑️ Confirmer la suppression du groupe de volets",
-        "description": "Le groupe {group} ({count} membre(s)) va être supprimé. Avec le désappairage, chaque moteur passe par la séquence PROG guidée pour oublier l'adresse du groupe ; sans lui, les moteurs conservent l'adresse mais plus personne ne l'émet.",
+        "description": "Le groupe {group} ({count} membre(s)) va être supprimé. Avec le désappairage, chaque moteur passe par la séquence PROG guidée pour oublier l'adresse du groupe ; sans lui, les moteurs conservent l'adresse mais plus personne ne l'émet. Le désappairage est décoché par défaut.",
         "data": {
           "confirm": "Confirmer la suppression",
           "unpair": "Désappairer l'adresse du groupe de chaque membre"

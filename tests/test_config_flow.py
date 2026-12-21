@@ -1537,7 +1537,7 @@ def test_options_remove_device_without_unpair(hass, fake_rf):
 
 
 def test_options_remove_device_confirm_form(hass, fake_rf):
-    """Le formulaire ne propose que le desappairage guide, coche par defaut."""
+    """Le formulaire ne propose que le desappairage guide, decoche par defaut."""
     async def scenario():
         entry = FakeConfigEntry(
             data={"transmitter_id": TRANSMITTER, "enable_rx": True,
@@ -1554,7 +1554,7 @@ def test_options_remove_device_confirm_form(hass, fake_rf):
         assert result["step_id"] == "remove_device_confirm"
         fields = {m.schema for m in result["data_schema"].schema}
         assert fields == {"unpair"}
-        assert result["data_schema"]({}) == {"unpair": True}
+        assert result["data_schema"]({}) == {"unpair": False}
         assert fake_rf.sent == []
 
     asyncio.run(scenario())
@@ -2054,6 +2054,8 @@ def test_options_remove_group_without_unpair(hass, fake_rf):
 
         result = await flow.async_step_remove_group({"device_index": "1"})
         assert result["step_id"] == "remove_group_confirm"
+        # Les deux cases sont decochees par defaut.
+        assert result["data_schema"]({}) == {"confirm": False, "unpair": False}
 
         result = await flow.async_step_remove_group_confirm(
             {"confirm": True, "unpair": False}

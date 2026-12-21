@@ -419,7 +419,7 @@
           "unpair": "Unpair the motor first (guided)"
         },
         "data_description": {
-          "unpair": "Checked: the gateway opens the motor's memory then removes its address — the group addresses it is a member of are unpaired first — it will no longer respond to the gateway. Unchecked: the device is only removed from Home Assistant; the motor keeps the gateway address."
+          "unpair": "Checked: the gateway opens the motor's memory then removes its address — the group addresses it is a member of are unpaired first — it will no longer respond to the gateway. Unchecked (default): the device is only removed from Home Assistant; the motor keeps the gateway address."
         }
       },
       "remove_remote": {
@@ -488,7 +488,7 @@
       },
       "remove_group_confirm": {
         "title": "🗑️ Confirm the Cover Group Removal",
-        "description": "The group {group} ({count} member(s)) will be removed. With unpairing enabled, each member motor goes through the guided PROG sequence to forget the group address; without it, the motors keep the address but nobody transmits it anymore.",
+        "description": "The group {group} ({count} member(s)) will be removed. With unpairing enabled, each member motor goes through the guided PROG sequence to forget the group address; without it, the motors keep the address but nobody transmits it anymore. Unpairing is unchecked by default.",
         "data": {
           "confirm": "Confirm the removal",
           "unpair": "Unpair the group address from each member"
