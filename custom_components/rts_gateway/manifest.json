@@ -20,5 +20,5 @@
   "config_flow": true,
   "diagnostics": true,
   "homeassistant": "2026.12.0",
-  "version": "0.5.4"
+  "version": "0.6.1"
 }
