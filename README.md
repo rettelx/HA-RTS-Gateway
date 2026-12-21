@@ -8,7 +8,7 @@
 
 ![RTS Gateway in Home Assistant](screenshots/integration.png)
 
-## Overview
+## 📌 Overview
 
 **RTS Gateway** is an **unofficial** Home Assistant integration.
 It controls **RTS shutters, blinds, curtains, awnings and gates**
@@ -34,7 +34,7 @@ integration.
 
 ---
 
-## Disclaimer — use at your own risk
+## ⚠️ Disclaimer — use at your own risk
 
 > **RTS Gateway is an unofficial community project. The author is NOT
 > responsible for any damage or injury** — to motors, shutters, gates,
@@ -55,7 +55,7 @@ integration.
 
 ---
 
-## Requirements
+## ⚠️ Requirements
 
 - **Home Assistant 2026.12 or newer** (declared in `hacs.json` and
   `manifest.json`). The receive side needs the native `radio_frequency`
@@ -70,7 +70,7 @@ integration.
 
 ---
 
-## Quick start
+## 🚀 Quick start
 
 1. **Gateway** — make sure HA sees `radio_frequency` transmitter +
    receiver entities at 433.42 MHz OOK. Use your own platform, or flash
@@ -85,9 +85,9 @@ Details below.
 
 ---
 
-## Features
+## ✅ Features
 
-### Covers — tested
+### 🪟 Covers — tested
 
 Roller shutters, venetian blinds, curtains (left/right/center opening),
 awnings, garage doors (1 or 3 buttons) and gates (left/right/center,
@@ -100,7 +100,7 @@ awnings, garage doors (1 or 3 buttons) and gates (left/right/center,
 - **Tilt** for venetian blinds — 80-bit step wheel or 56-bit timed motor.
 - Two buttons on each cover: *MY position* and *Position recalibration*.
 
-### Cover groups — tested
+### 👥 Cover groups — tested
 
 A group is an extra RTS address paired into the memory of several
 motors (reserved range 1,000,000 – 2,097,151).
@@ -109,9 +109,9 @@ motors (reserved range 1,000,000 – 2,097,151).
 - Setting a position drives **each member individually**.
 - The displayed position is the **average** of the members.
 
-See [Cover groups](#cover-groups) for details.
+See [Cover groups](#-cover-groups) for details.
 
-### Physical remotes — tested
+### 🎮 Physical remotes — tested
 
 Your existing remotes keep working. HA **tracks their use**: every
 received frame updates the position estimate of the matching shutter
@@ -121,7 +121,7 @@ No need to know a remote's address in advance. The *Link a physical
 remote* wizard detects addresses seen over the air while you press
 buttons.
 
-### Sockets, lights, sensors — **UNTESTED**
+### 💡 Sockets, lights, sensors — **UNTESTED**
 
 - On/Off RTS sockets (`switch`).
 - Dimmer sockets and light receivers (`light`).
@@ -130,16 +130,16 @@ buttons.
 
 See the [supported devices table](#supported-devices).
 
-### Services and events
+### 🧩 Services and events
 
 14 services (MY position, recalibration, pairing, raw commands…).
-See [Services](#services).
+See [Services](#-services).
 
 A `rts_gateway_frame` event fires **once per button press**, on the
 first frame. The air repeats of a press are not re-reported. This is
 enough to trigger automations from physical remote buttons.
 
-### Testing status
+### 🧪 Testing status
 
 Tested by the author on real hardware:
 
@@ -159,7 +159,7 @@ Feedback welcome!
 
 ---
 
-## RF gateway — any `radio_frequency` platform
+## 🔧 RF gateway — any `radio_frequency` platform
 
 The integration needs a **transmitter** entity and (to track physical
 remotes) a **receiver** entity. Both must cover **433.42 MHz in OOK**.
@@ -241,9 +241,9 @@ Notes:
 
 ---
 
-## Installation in detail
+## 🧭 Installation in detail
 
-### 1. Provide an RF gateway
+### 1️⃣ Provide an RF gateway
 
 Any platform exposing HA `radio_frequency` transmitter/receiver
 entities at **433.42 MHz OOK** is detected automatically. Use yours if
@@ -263,7 +263,7 @@ Otherwise, flash the **example ESPHome firmware** bundled in this repo
    - the **receiver** ("Radio 433.42 MHz RX", state = time of the
      last received frame).
 
-### 2. Install the integration
+### 2️⃣ Install the integration
 
 **Via HACS (recommended):**
 
@@ -279,7 +279,7 @@ in `hacs.json`).
 **Manually:** copy `custom_components/rts_gateway` into
 `config/custom_components/`, then restart.
 
-### 3. Configure and pair
+### 3️⃣ Configure and pair
 
 1. Go to **Settings → Devices & Services → Add integration**.
 2. Search for **RTS Gateway**.
@@ -318,7 +318,7 @@ Not covered: dry contacts on GPIO relays, **io-homecontrol** motors,
 
 ---
 
-## Usage
+## 📖 Usage
 
 ### MY (favorite) position
 
@@ -394,7 +394,7 @@ reach the stop.
 
 Best scheduled as a nightly automation.
 
-### Cover groups
+### 🌀 Cover groups
 
 Create a group from the **Add a cover group** entry (setup menu and
 options flow): name, type, generated address in the reserved range,
@@ -452,7 +452,7 @@ If a motor reacts on its own to an alarm, realign its position with
 
 ---
 
-## Services
+## 🛠️ Services
 
 | Service | Purpose |
 |---|---|
@@ -484,7 +484,7 @@ frame) and `source`:
 
 ---
 
-## RTS protocol notes
+## 📡 RTS protocol notes
 
 ### Protocols
 
@@ -519,7 +519,7 @@ frame) and `source`:
 
 ---
 
-## Known limitations
+## 📋 Known limitations
 
 - **No motor feedback.** RTS only carries button presses: every
   position is a time-based estimate. Full open/close commands
@@ -548,7 +548,7 @@ frame) and `source`:
 
 ---
 
-## Troubleshooting
+## 🔎 Troubleshooting
 
 - **The shutter does not respond** — check that the gateway's
   `radio_frequency` entities (transmitter and receiver) are available.
@@ -569,7 +569,7 @@ frame) and `source`:
 
 ---
 
-## Uninstalling
+## 🗑️ Uninstalling
 
 1. **Unpair the gateway from your motors first** (otherwise they keep
    answering it). Use the options flow → **Remove a device** with the
@@ -581,7 +581,7 @@ frame) and `source`:
 
 ---
 
-## Development
+## 🧪 Development
 
 ```bash
 python -m venv .venv
@@ -637,7 +637,7 @@ motors.
 
 ---
 
-## Acknowledgments
+## 🙏 Acknowledgments
 
 This project is inspired by:
 
@@ -650,13 +650,13 @@ This project is inspired by:
 
 ---
 
-## Contributing
+## 🤝 Contributing
 
 Community project: issues, suggestions and pull requests are welcome
 on GitHub.
 
 ---
 
-## License
+## 📄 License
 
 This project is released under the **MIT License** — see [LICENSE](LICENSE).
