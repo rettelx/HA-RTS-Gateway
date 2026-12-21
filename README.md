@@ -4,7 +4,7 @@
 [![GH-downloads](https://img.shields.io/github/downloads/rettelx/HA-RTS-Gateway/total?style=flat-square)](https://github.com/rettelx/HA-RTS-Gateway/releases)
 [![GH-last-commit](https://img.shields.io/github/last-commit/rettelx/HA-RTS-Gateway.svg?style=flat-square)](https://github.com/rettelx/HA-RTS-Gateway/commits/main)
 [![GH-code-size](https://img.shields.io/github/languages/code-size/rettelx/HA-RTS-Gateway.svg?color=red&style=flat-square)](https://github.com/rettelx/HA-RTS-Gateway)
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg?style=flat-square)](https://github.com/hacs)
+[![marketplace_badge](https://img.shields.io/badge/Marketplace-Custom-orange.svg?style=flat-square)](https://www.hacs.xyz/docs/marketplace/)
 
 ![RTS Gateway in Home Assistant](screenshots/integration.png)
 
@@ -75,7 +75,7 @@ integration.
 1. **Gateway** — make sure HA sees `radio_frequency` transmitter +
    receiver entities at 433.42 MHz OOK. Use your own platform, or flash
    the example firmware (see below).
-2. **Integration** — install via HACS (recommended) or copy
+2. **Integration** — install via the Marketplace (recommended) or copy
    `custom_components/rts_gateway/`. Then restart Home Assistant.
 3. **Configure** — *Settings → Devices & Services → Add integration →
    RTS Gateway*. Pick the transmitter, then add and pair your devices.
@@ -265,16 +265,21 @@ Otherwise, flash the **example ESPHome firmware** bundled in this repo
 
 ### 2️⃣ Install the integration
 
-**Via HACS (recommended):**
+**Via the Marketplace (recommended):**
 
-1. Open **HACS → ⋮ → Custom repositories**.
+The Marketplace is built into Home Assistant since 2026.11 — it is
+HACS, brought into Home Assistant: the same catalog, the same
+repositories, the same `hacs.json`. There is nothing extra to install.
+
+1. Open **Settings → Marketplace → ⋮ → Custom repositories**.
 2. Add repository `https://github.com/rettelx/HA-RTS-Gateway`,
-   category **Integration**.
+   category **Integration**. A GitHub connection is required for
+   custom repositories.
 3. Download **RTS Gateway**, then restart Home Assistant.
 
 Releases ship a `rts_gateway.zip` asset, built by the release
-workflow. HACS installs from releases (the default branch is hidden
-in `hacs.json`).
+workflow. The Marketplace installs from releases (the default branch
+is hidden in `hacs.json`).
 
 **Manually:** copy `custom_components/rts_gateway` into
 `config/custom_components/`, then restart.
@@ -610,7 +615,8 @@ GitHub Actions:
 - `ci.yml` — tests, typing, lint on pushes to `main` and `feature/**`
   and on pull requests. The same workflow compiles **every board
   package** in `esphome_boards/` (one matrix job per file).
-- `validate.yml` — HACS validation on every push, pull request and
+- `validate.yml` — repository validation with `hacs/action` (the
+  checks the Marketplace catalog uses) on every push, pull request and
   daily.
 - `release.yml` — builds and uploads `rts_gateway.zip` when a GitHub
   release is published.
