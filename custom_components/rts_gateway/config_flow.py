@@ -109,10 +109,10 @@ def step_add_device_schema(hass: HomeAssistant) -> vol.Schema:
                 )
             ),
             vol.Optional(CONF_OPEN_TIME_MS, default=DEFAULT_OPEN_TIME_MS): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1000, max=600000, step=500, unit_of_measurement="ms")
+                selector.NumberSelectorConfig(min=1000, max=600000, step=1, unit_of_measurement="ms")
             ),
             vol.Optional(CONF_CLOSE_TIME_MS, default=DEFAULT_CLOSE_TIME_MS): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1000, max=600000, step=500, unit_of_measurement="ms")
+                selector.NumberSelectorConfig(min=1000, max=600000, step=1, unit_of_measurement="ms")
             ),
         }
     )
@@ -238,7 +238,7 @@ def _device_option_fields(
                 )
             ] = selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=500, max=600000, step=100, unit_of_measurement="ms"
+                    min=500, max=600000, step=1, unit_of_measurement="ms"
                 )
             )
     if protocol == SomfyProtocol.RTS_80BIT:
@@ -1170,7 +1170,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 default=int(device.get(CONF_OPEN_TIME_MS, DEFAULT_OPEN_TIME_MS)),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=1000, max=600000, step=500, unit_of_measurement="ms"
+                    min=1000, max=600000, step=1, unit_of_measurement="ms"
                 )
             ),
             vol.Required(
@@ -1178,7 +1178,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 default=int(device.get(CONF_CLOSE_TIME_MS, DEFAULT_CLOSE_TIME_MS)),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=1000, max=600000, step=500, unit_of_measurement="ms"
+                    min=1000, max=600000, step=1, unit_of_measurement="ms"
                 )
             ),
         }

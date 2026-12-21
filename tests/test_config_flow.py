@@ -8,6 +8,7 @@ import pytest
 from fakes import FakeConfigEntry, make_device
 from homeassistant.data_entry_flow import section as form_section
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import selector
 
 from custom_components.rts_gateway import config_flow
 from custom_components.rts_gateway.config_flow import (
@@ -19,6 +20,7 @@ from custom_components.rts_gateway.const import (
     DOMAIN,
     PROG_MODE_REPEATS,
     SomfyCommand,
+    SomfyDeviceType,
 )
 from custom_components.rts_gateway.rolling_code import RollingCodeStore
 
@@ -2506,3 +2508,34 @@ def test_config_manage_group_member_wizard(hass, fake_rf, flow, monkeypatch):
         ]
 
     asyncio.run(scenario())
+
+
+def _number_steps(schema):
+    """Field name -> step for every NumberSelector, sections included."""
+    steps = {}
+    for key, value in schema.schema.items():
+        if isinstance(value, form_section):
+            steps.update(_number_steps(value.schema))
+        elif isinstance(value, selector.NumberSelector):
+            steps[key.schema] = value.config.get("step")
+    return steps
+
+
+def test_duration_fields_accept_any_millisecond_value(hass):
+    """A measured duration like 27230 ms must not be flagged as invalid.
+
+    The frontend rejects a value that does not match min + n * step, so
+    duration selectors must use step=1: the previous step=500 (travel
+    times) and step=100 (tilt time) rejected non-round measured values.
+    """
+    add_steps = _number_steps(config_flow.step_add_device_schema(hass))
+    assert add_steps["open_time_ms"] == 1
+    assert add_steps["close_time_ms"] == 1
+
+    options = SomfyRTSOptionsFlow()
+    options.hass = hass
+    blind = make_device(device_type=SomfyDeviceType.BLIND.value)
+    edit_steps = _number_steps(options._edit_device_schema(blind))
+    assert edit_steps["open_time_ms"] == 1
+    assert edit_steps["close_time_ms"] == 1
+    assert edit_steps["tilt_time_ms"] == 1
