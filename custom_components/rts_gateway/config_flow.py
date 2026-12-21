@@ -109,10 +109,10 @@ def step_add_device_schema(hass: HomeAssistant) -> vol.Schema:
                 )
             ),
             vol.Optional(CONF_OPEN_TIME_MS, default=DEFAULT_OPEN_TIME_MS): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1000, max=600000, step=500, unit_of_measurement="ms")
+                selector.NumberSelectorConfig(min=1000, max=600000, step=1, unit_of_measurement="ms")
             ),
             vol.Optional(CONF_CLOSE_TIME_MS, default=DEFAULT_CLOSE_TIME_MS): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=1000, max=600000, step=500, unit_of_measurement="ms")
+                selector.NumberSelectorConfig(min=1000, max=600000, step=1, unit_of_measurement="ms")
             ),
         }
     )
@@ -238,7 +238,7 @@ def _device_option_fields(
                 )
             ] = selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=500, max=600000, step=100, unit_of_measurement="ms"
+                    min=500, max=600000, step=1, unit_of_measurement="ms"
                 )
             )
     if protocol == SomfyProtocol.RTS_80BIT:
@@ -1027,7 +1027,14 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_pair_result(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm whether the motor reacted to the PROG command."""
+        """Ask whether the motor reacted to the PROG command.
+
+        The checkbox is unchecked by default: the pairing is only
+        confirmed when the user explicitly states that the motor
+        reacted (movement, back-and-forth or beeps). Leaving it
+        unchecked returns to the PROG step so the command can be
+        sent again.
+        """
         if user_input is not None:
             if user_input.get("confirm"):
                 assert self._pending_device is not None
@@ -1038,7 +1045,7 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="pair_result",
-            data_schema=vol.Schema({vol.Required("confirm", default=True): bool}),
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
         )
 
     @staticmethod
@@ -1163,7 +1170,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 default=int(device.get(CONF_OPEN_TIME_MS, DEFAULT_OPEN_TIME_MS)),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=1000, max=600000, step=500, unit_of_measurement="ms"
+                    min=1000, max=600000, step=1, unit_of_measurement="ms"
                 )
             ),
             vol.Required(
@@ -1171,7 +1178,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 default=int(device.get(CONF_CLOSE_TIME_MS, DEFAULT_CLOSE_TIME_MS)),
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
-                    min=1000, max=600000, step=500, unit_of_measurement="ms"
+                    min=1000, max=600000, step=1, unit_of_measurement="ms"
                 )
             ),
         }
@@ -1544,7 +1551,13 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_remove_device_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm the removal, optionally unpairing the motor."""
+        """Confirm the removal, optionally unpairing the motor.
+
+        The unpair checkbox is unchecked by default: submitting without
+        checking only removes the device from Home Assistant (the motor
+        keeps the gateway address); checking it starts the guided
+        unpairing sequence.
+        """
         devices = self._devices()
         if self._remove_index is None or self._remove_index >= len(devices):
             return await self.async_step_remove_device()
@@ -1556,7 +1569,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         }
         schema = vol.Schema(
             {
-                vol.Optional("unpair", default=True): bool,
+                vol.Optional("unpair", default=False): bool,
             }
         )
         if user_input is not None:
@@ -1988,7 +2001,12 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_remove_group_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm the group removal, optionally unpairing the members."""
+        """Confirm the group removal, optionally unpairing the members.
+
+        Both checkboxes are unchecked by default: the removal must be
+        confirmed explicitly, and the guided unpairing of every member
+        only runs when the user checks it.
+        """
         assert self._group_index is not None
         devices = self._devices()
         group = devices[self._group_index]
@@ -2001,7 +2019,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Required("confirm", default=False): bool,
-                vol.Optional("unpair", default=True): bool,
+                vol.Optional("unpair", default=False): bool,
             }
         )
         if user_input is not None:
@@ -2061,7 +2079,14 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_pair_result(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm whether the motor reacted to the PROG command."""
+        """Ask whether the motor reacted to the PROG command.
+
+        The checkbox is unchecked by default: the pairing is only
+        confirmed when the user explicitly states that the motor
+        reacted (movement, back-and-forth or beeps). Leaving it
+        unchecked returns to the PROG step so the command can be
+        sent again.
+        """
         if user_input is not None:
             if user_input.get("confirm"):
                 devices = [dict(d) for d in self._devices()]
@@ -2076,7 +2101,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="pair_result",
-            data_schema=vol.Schema({vol.Required("confirm", default=True): bool}),
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
         )
 
     async def async_step_transmitter(

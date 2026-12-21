@@ -123,8 +123,22 @@ def test_switch_restore_and_remove(hass):
     asyncio.run(scenario())
 
 
-def test_rx_update_accepts_repeat_argument(hass):
-    """Regression: the RX handler forwards every frame with its repeat count."""
+def test_rx_repeats_produce_a_single_toggle(hass):
+    """Des trames RF repetees (meme rolling code) ne font qu'un appui.
+
+    Regression: chaque repetition etait interpretee comme un nouveau
+    toggle ; avec un nombre pair de trames l'etat revenait a sa valeur
+    initiale.
+    """
     entity = build_switch(hass, toggle_command="UP")
-    entity.async_update_from_rx(SomfyCommand.UP, 1, "remote", 0, 3)
+
+    # Trois trames identiques : une seule action logique.
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.UP, 1, "remote", 0, repeat)
     assert entity.is_on is True
+
+    # Nouveau rolling code : deuxieme action, meme avec un nombre pair
+    # de repetitions (qui ne doit pas annuler le toggle).
+    for repeat in (1, 2, 3, 4):
+        entity.async_update_from_rx(SomfyCommand.UP, 2, "remote", 0, repeat)
+    assert entity.is_on is False

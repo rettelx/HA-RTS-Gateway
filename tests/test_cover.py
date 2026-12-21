@@ -748,6 +748,47 @@ def test_rx_step_updates_tilt(hass):
     assert plain.current_cover_tilt_position is None
 
 
+def test_rx_repeats_do_not_restart_the_estimator(hass, no_timer, monkeypatch):
+    """Les repetitions d'un appui UP ne redemarrent pas le suivi.
+
+    Regression: chaque repetition appelait PositionEstimator.start(),
+    qui reinitialisait started_at et la position de depart (et
+    annulait le timer d'arret precis via _start_tracking).
+    """
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+
+    entity = build_cover(hass)
+    entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 1)
+    assert entity._position_estimator.is_moving
+    started_at = entity._position_estimator.started_at
+
+    # Les repetitions de la meme presse laissent l'estimateur intact.
+    now[0] += 0.3
+    entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 2)
+    now[0] += 0.3
+    entity.async_update_from_rx(SomfyCommand.UP, 10, "remote", 0, 3)
+    assert entity._position_estimator.started_at == started_at
+    assert entity._position_estimator.is_moving
+
+    # Un nouveau rolling code est une nouvelle action : nouveau depart.
+    now[0] += 0.3
+    entity.async_update_from_rx(SomfyCommand.UP, 11, "remote", 0, 1)
+    assert entity._position_estimator.started_at == now[0]
+
+
+def test_rx_step_repeats_apply_once(hass):
+    """Les repetitions d'un pas de tilt ne l'appliquent qu'une fois."""
+    entity = build_cover(hass, protocol="rts_80bit", tilt=True, tilt_step_percent=10)
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 5, repeat)
+    assert entity.current_cover_tilt_position == 10
+
+    # Nouveau rolling code : deuxieme pas.
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 5, 1)
+    assert entity.current_cover_tilt_position == 20
+
+
 def test_rx_sensor_updates_alarm_attributes(hass):
     entity = build_cover(hass)
     entity.async_update_sensor_state(0x03, "esphome")
@@ -1256,6 +1297,48 @@ def test_native_my_sends_frame_and_tracks(hass, fake_rf, no_timer):
         await entity.async_goto_my_position()
         assert fake_rf.sent[-1]["command"] == "MY"
         assert entity.is_closing is True  # suivi vers 30
+
+    asyncio.run(scenario())
+
+
+def test_native_my_sends_one_my_and_no_stop(
+    hass, fake_rf, no_timer, no_call_later, monkeypatch
+):
+    """MY natif (TX) : exactement une trame MY, zero STOP.
+
+    Regression: _native_my_tracking programmait un timer d'arret qui
+    envoyait un STOP (bouton MY sur l'air) a l'arrivee estimee. Recu
+    moteur deja arrete sur sa favorite, ce MY le relancait vers la
+    favorite ; recu en mouvement, il l'arretait a la position estimee
+    par HA au lieu de la favorite memorisee par le moteur. Desormais
+    le moteur s'arrete seul : le tick de securite fige l'estimation
+    sur la cible, sans aucune trame radio.
+    """
+    async def scenario():
+        entity = build_cover(
+            hass, my_position=30, simulate_my=False,
+            open_time_ms=1000, close_time_ms=1000,
+        )
+        await entity.async_added_to_hass()
+
+        base = 4096.0
+        monkeypatch.setattr(time, "monotonic", lambda: base)
+        await entity.async_goto_my_position()
+        assert [f["command"] for f in fake_rf.sent] == ["MY"]
+        assert entity.is_closing is True  # 100 -> 30
+        assert no_call_later == []  # aucun timer d'arret programme
+
+        # Arrivee estimee (70 % de 1 s) depassee : le tick de securite
+        # fige l'estimation sur la favorite, sans aucune trame radio.
+        monkeypatch.setattr(time, "monotonic", lambda: base + 1.0)
+        await entity._async_movement_tick(None)
+        assert entity._position_estimator.is_moving is False
+        assert entity.current_cover_position == 30
+        assert [f["command"] for f in fake_rf.sent] == ["MY"]  # zero STOP
+
+        # Un tick supplementaire ne renvoie rien non plus.
+        await entity._async_movement_tick(None)
+        assert [f["command"] for f in fake_rf.sent] == ["MY"]
 
     asyncio.run(scenario())
 
@@ -1822,12 +1905,17 @@ def test_group_tick_waits_for_members(hass, fake_rf, no_timer, monkeypatch):
     asyncio.run(scenario())
 
 
-def test_group_native_my_retries_stop_after_failure(
-    hass, fake_rf, no_timer, monkeypatch
+def test_group_native_my_freezes_without_stop_frame(
+    hass, fake_rf, no_timer, no_call_later, monkeypatch
 ):
-    """MY natif : un STOP radio qui echoue est retente au tick suivant."""
-    from homeassistant.exceptions import HomeAssistantError
+    """MY natif du groupe (RX) : les moteurs s'arretent seuls sur leur favori.
 
+    Regression: une fois les membres arrives, le groupe envoyait un STOP
+    radio. Or STOP est le bouton MY sur l'air : recu moteur deja arrete,
+    il relance le moteur vers sa favorite. Desormais aucun STOP n'est
+    emis : le groupe et les membres figent leurs estimations sur leurs
+    cibles, et aucun timer d'arret n'est programme.
+    """
     async def scenario():
         group, members = build_group_with_members(
             hass, simulate_my=False, my_position=40
@@ -1838,16 +1926,6 @@ def test_group_native_my_retries_stop_after_failure(
             member._position_estimator.set_travel_times(1000, 1000)
         group._position_estimator.restore(0)
 
-        real_send = rf.async_send_command
-        broken = True
-
-        async def flaky(hass, transmitter_id, address, command, code=None, **kw):
-            if broken and command == SomfyCommand.STOP:
-                raise HomeAssistantError("gateway down")
-            await real_send(hass, transmitter_id, address, command, code, **kw)
-
-        monkeypatch.setattr(rf, "async_send_command", flaky)
-
         base = 4096.0
         monkeypatch.setattr(time, "monotonic", lambda: base)
         monkeypatch.setattr(cover_module, "TILT_PRESS_END_S", 0)
@@ -1856,26 +1934,23 @@ def test_group_native_my_retries_stop_after_failure(
         await group._press_task  # resolution de l'appui (temps gele)
         for member in members:
             assert member._shadow_tracking is True
+        assert no_call_later == []  # aucun timer d'arret programme
 
         # Chaque membre atteint son favori (90 -> 40 en 0,5 s) et se
-        # fige tout seul a sa cible.
+        # fige tout seul sur sa cible, sans radio.
         monkeypatch.setattr(time, "monotonic", lambda: base + 0.5)
         for member in members:
             await member._async_movement_tick(None)
             assert member.current_cover_position == 40
-        assert len(fake_rf.sent) == 0  # aucun STOP parti sur l'air
+            assert member._position_estimator.is_moving is False
+        assert fake_rf.sent == []
 
-        # Le groupe veut arreter les moteurs : le STOP radio
-        # echoue, le mouvement reste actif pour retenter.
+        # Le groupe constate que tous les membres sont arrives : il
+        # fige son estimation sur sa cible, toujours sans STOP radio.
         await group._async_movement_tick(None)
-        assert group._position_estimator.is_moving is True
-
-        # La radio revient : le STOP part et le groupe se fige.
-        broken = False
-        await group._async_movement_tick(None)
-        assert fake_rf.sent[-1]["command"] == "STOP"
         assert group._position_estimator.is_moving is False
         assert group.current_cover_position == 40
+        assert fake_rf.sent == []  # zero STOP, zero trame radio
 
     asyncio.run(scenario())
 
@@ -2276,6 +2351,51 @@ def test_group_native_my_tracks_own_positions(hass, fake_rf, no_timer):
         assert members[1]._position_estimator.target == 70
         for member in members:
             assert member.is_closing
+
+    asyncio.run(scenario())
+
+
+def test_group_native_my_sends_one_my_and_no_stop(
+    hass, fake_rf, no_timer, no_call_later, monkeypatch
+):
+    """MY natif du groupe (TX) : une trame MY, zero STOP.
+
+    Regression: le tick de groupe envoyait un STOP radio (bouton MY)
+    une fois tous les membres arrives a leur favorite. Recu moteur
+    arrete, ce MY relancait chaque moteur vers sa favorite. Desormais
+    le groupe et les membres figent leurs estimations sur leurs
+    cibles respectives, sans aucune trame radio supplementaire.
+    """
+    async def scenario():
+        group, members = build_group_with_members(
+            hass, simulate_my=False, my_position=30,
+        )
+        members[0]._my_position = 40
+        members[1]._my_position = 70
+
+        base = 4096.0
+        monkeypatch.setattr(time, "monotonic", lambda: base)
+        await group.async_goto_my_position()
+        # Une seule trame MY, sur l'adresse du groupe.
+        assert [f["command"] for f in fake_rf.sent] == ["MY"]
+        assert fake_rf.sent[0]["address"] == 1500000
+        assert no_call_later == []  # aucun timer d'arret programme
+
+        # Tout le monde est arrive (le plus lent : le groupe 100 -> 30
+        # en 0,7 s) : le tick de groupe fige tout le monde sur les
+        # cibles respectives, sans STOP radio.
+        monkeypatch.setattr(time, "monotonic", lambda: base + 1.0)
+        await group._async_movement_tick(None)
+        assert group._position_estimator.is_moving is False
+        # Le groupe affiche la moyenne de ses membres (40 et 70) ;
+        # son estimateur interne est fige sur sa propre cible (30).
+        assert group.current_cover_position == 55
+        assert group._position_estimator.position == 30
+        assert members[0].current_cover_position == 40
+        assert members[1].current_cover_position == 70
+        for member in members:
+            assert member._position_estimator.is_moving is False
+        assert [f["command"] for f in fake_rf.sent] == ["MY"]  # zero STOP
 
     asyncio.run(scenario())
 

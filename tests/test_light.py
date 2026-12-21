@@ -233,10 +233,27 @@ def test_step_dim_zero_delta_is_noop(hass, fake_rf, no_timer):
     asyncio.run(scenario())
 
 
-def test_rx_update_accepts_repeat_argument(hass):
-    """Regression: the RX handler forwards every frame with its repeat count."""
+def test_rx_repeats_produce_a_single_action(hass):
+    """Des trames RF repetees (meme rolling code) ne font qu'une action.
+
+    Regression: chaque repetition basculait l'etat ou appliquait le pas
+    de luminosite une seconde fois.
+    """
     entity = build_light(hass)
-    entity.async_update_from_rx(SomfyCommand.MY, 1, "remote", 0, 2)
+    entity._brightness = 100
+
+    # Toggle : trois trames identiques = un seul basculement.
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.MY, 1, "remote", 0, repeat)
     assert entity.is_on is True
-    entity.async_update_from_rx(SomfyCommand.STEP_DOWN, 2, "remote", 0, 2)
-    assert entity.brightness < 255
+
+    # STEP : trois trames identiques = un seul pas de luminosite (+12).
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 0, repeat)
+    assert entity.brightness == 112
+
+    # Nouveau rolling code : deuxieme action.
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 3, "remote", 0, 1)
+    assert entity.brightness == 124
+    entity.async_update_from_rx(SomfyCommand.MY, 4, "remote", 0, 1)
+    assert entity.is_on is False

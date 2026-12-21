@@ -8,6 +8,7 @@ import pytest
 from fakes import FakeConfigEntry, make_device
 from homeassistant.data_entry_flow import section as form_section
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import selector
 
 from custom_components.rts_gateway import config_flow
 from custom_components.rts_gateway.config_flow import (
@@ -19,6 +20,7 @@ from custom_components.rts_gateway.const import (
     DOMAIN,
     PROG_MODE_REPEATS,
     SomfyCommand,
+    SomfyDeviceType,
 )
 from custom_components.rts_gateway.rolling_code import RollingCodeStore
 
@@ -509,6 +511,39 @@ def test_pair_failure_shows_error(flow, fake_rf, monkeypatch):
         # Not confirmed: retrying sends again.
         result = await flow.async_step_pair_result({"confirm": False})
         assert result["step_id"] == "pair"
+
+    asyncio.run(scenario())
+
+
+def test_pair_result_defaults_to_not_confirmed(flow, fake_rf):
+    """La confirmation d'appairage est decochee par defaut.
+
+    Regression: la case etait cochee par defaut ; soumettre le
+    formulaire sans regarder validait un appairage qui n'avait pas eu
+    lieu. Desormais la case est decochee (default=False) : la
+    soumission est toujours binaire (confirme / pas confirme) et seule
+    une confirmation explicite valide l'appairage.
+    """
+    async def scenario():
+        flow._transmitter_id = TRANSMITTER
+        flow._pending_device = complete_device_input()
+        result = await flow.async_step_pair({})
+        assert result["step_id"] == "pair_result"
+
+        # La case confirm est decochee par defaut.
+        keys = {key.schema: key for key in result["data_schema"].schema}
+        assert set(keys) == {"confirm"}
+        assert keys["confirm"].default() is False
+
+        # Pas de confirmation : retour a l'envoi du PROG.
+        result = await flow.async_step_pair_result({"confirm": False})
+        assert result["step_id"] == "pair"
+        assert flow._devices == []
+
+        # Confirmation explicite : l'appairage est valide.
+        result = await flow.async_step_pair_result({"confirm": True})
+        assert result["type"] == "menu"
+        assert len(flow._devices) == 1
 
     asyncio.run(scenario())
 
@@ -1504,7 +1539,7 @@ def test_options_remove_device_without_unpair(hass, fake_rf):
 
 
 def test_options_remove_device_confirm_form(hass, fake_rf):
-    """Le formulaire ne propose que le desappairage guide, coche par defaut."""
+    """Le formulaire ne propose que le desappairage guide, decoche par defaut."""
     async def scenario():
         entry = FakeConfigEntry(
             data={"transmitter_id": TRANSMITTER, "enable_rx": True,
@@ -1521,7 +1556,7 @@ def test_options_remove_device_confirm_form(hass, fake_rf):
         assert result["step_id"] == "remove_device_confirm"
         fields = {m.schema for m in result["data_schema"].schema}
         assert fields == {"unpair"}
-        assert result["data_schema"]({}) == {"unpair": True}
+        assert result["data_schema"]({}) == {"unpair": False}
         assert fake_rf.sent == []
 
     asyncio.run(scenario())
@@ -2021,6 +2056,8 @@ def test_options_remove_group_without_unpair(hass, fake_rf):
 
         result = await flow.async_step_remove_group({"device_index": "1"})
         assert result["step_id"] == "remove_group_confirm"
+        # Les deux cases sont decochees par defaut.
+        assert result["data_schema"]({}) == {"confirm": False, "unpair": False}
 
         result = await flow.async_step_remove_group_confirm(
             {"confirm": True, "unpair": False}
@@ -2471,3 +2508,34 @@ def test_config_manage_group_member_wizard(hass, fake_rf, flow, monkeypatch):
         ]
 
     asyncio.run(scenario())
+
+
+def _number_steps(schema):
+    """Field name -> step for every NumberSelector, sections included."""
+    steps = {}
+    for key, value in schema.schema.items():
+        if isinstance(value, form_section):
+            steps.update(_number_steps(value.schema))
+        elif isinstance(value, selector.NumberSelector):
+            steps[key.schema] = value.config.get("step")
+    return steps
+
+
+def test_duration_fields_accept_any_millisecond_value(hass):
+    """A measured duration like 27230 ms must not be flagged as invalid.
+
+    The frontend rejects a value that does not match min + n * step, so
+    duration selectors must use step=1: the previous step=500 (travel
+    times) and step=100 (tilt time) rejected non-round measured values.
+    """
+    add_steps = _number_steps(config_flow.step_add_device_schema(hass))
+    assert add_steps["open_time_ms"] == 1
+    assert add_steps["close_time_ms"] == 1
+
+    options = SomfyRTSOptionsFlow()
+    options.hass = hass
+    blind = make_device(device_type=SomfyDeviceType.BLIND.value)
+    edit_steps = _number_steps(options._edit_device_schema(blind))
+    assert edit_steps["open_time_ms"] == 1
+    assert edit_steps["close_time_ms"] == 1
+    assert edit_steps["tilt_time_ms"] == 1
