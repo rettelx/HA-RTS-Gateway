@@ -1027,7 +1027,14 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_pair_result(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm whether the motor reacted to the PROG command."""
+        """Ask whether the motor reacted to the PROG command.
+
+        The checkbox is unchecked by default: the pairing is only
+        confirmed when the user explicitly states that the motor
+        reacted (movement, back-and-forth or beeps). Leaving it
+        unchecked returns to the PROG step so the command can be
+        sent again.
+        """
         if user_input is not None:
             if user_input.get("confirm"):
                 assert self._pending_device is not None
@@ -1038,7 +1045,7 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="pair_result",
-            data_schema=vol.Schema({vol.Required("confirm", default=True): bool}),
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
         )
 
     @staticmethod
@@ -2061,7 +2068,14 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_pair_result(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm whether the motor reacted to the PROG command."""
+        """Ask whether the motor reacted to the PROG command.
+
+        The checkbox is unchecked by default: the pairing is only
+        confirmed when the user explicitly states that the motor
+        reacted (movement, back-and-forth or beeps). Leaving it
+        unchecked returns to the PROG step so the command can be
+        sent again.
+        """
         if user_input is not None:
             if user_input.get("confirm"):
                 devices = [dict(d) for d in self._devices()]
@@ -2076,7 +2090,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="pair_result",
-            data_schema=vol.Schema({vol.Required("confirm", default=True): bool}),
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
         )
 
     async def async_step_transmitter(

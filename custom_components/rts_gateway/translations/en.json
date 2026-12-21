@@ -63,7 +63,7 @@
       },
       "pair_result": {
         "title": "🔍 Pairing Result",
-        "description": "Did the motor briefly move after the pairing command was sent?",
+        "description": "Did the motor react to the pairing command (movement, back-and-forth or beeps)? The box is unchecked by default: leave it unchecked if nothing happened, and the command can be sent again.",
         "data": {
           "confirm": "The motor reacted"
         }
@@ -400,7 +400,7 @@
       },
       "pair_result": {
         "title": "🔍 Pairing Result",
-        "description": "Did the motor briefly move after the pairing command was sent?",
+        "description": "Did the motor react to the pairing command (movement, back-and-forth or beeps)? The box is unchecked by default: leave it unchecked if nothing happened, and the command can be sent again.",
         "data": {
           "confirm": "The motor reacted"
         }

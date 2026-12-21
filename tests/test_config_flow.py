@@ -513,6 +513,39 @@ def test_pair_failure_shows_error(flow, fake_rf, monkeypatch):
     asyncio.run(scenario())
 
 
+def test_pair_result_defaults_to_not_confirmed(flow, fake_rf):
+    """La confirmation d'appairage est decochee par defaut.
+
+    Regression: la case etait cochee par defaut ; soumettre le
+    formulaire sans regarder validait un appairage qui n'avait pas eu
+    lieu. Desormais la case est decochee (default=False) : la
+    soumission est toujours binaire (confirme / pas confirme) et seule
+    une confirmation explicite valide l'appairage.
+    """
+    async def scenario():
+        flow._transmitter_id = TRANSMITTER
+        flow._pending_device = complete_device_input()
+        result = await flow.async_step_pair({})
+        assert result["step_id"] == "pair_result"
+
+        # La case confirm est decochee par defaut.
+        keys = {key.schema: key for key in result["data_schema"].schema}
+        assert set(keys) == {"confirm"}
+        assert keys["confirm"].default() is False
+
+        # Pas de confirmation : retour a l'envoi du PROG.
+        result = await flow.async_step_pair_result({"confirm": False})
+        assert result["step_id"] == "pair"
+        assert flow._devices == []
+
+        # Confirmation explicite : l'appairage est valide.
+        result = await flow.async_step_pair_result({"confirm": True})
+        assert result["type"] == "menu"
+        assert len(flow._devices) == 1
+
+    asyncio.run(scenario())
+
+
 def test_add_device_rejects_address_of_existing_entry(hass, flow):
     async def scenario():
         entry = FakeConfigEntry(

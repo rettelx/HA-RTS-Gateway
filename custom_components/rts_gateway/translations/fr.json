@@ -63,7 +63,7 @@
       },
       "pair_result": {
         "title": "🔍 Résultat de l'appairage",
-        "description": "Le moteur a-t-il bougé légèrement après l'envoi de la commande d'appairage ?",
+        "description": "Le moteur a-t-il réagi à la commande d'appairage (mouvement, va-et-vient ou bips) ? La case est décochée par défaut : laisse-la décochée si rien ne s'est passé, la commande pourra être renvoyée.",
         "data": {
           "confirm": "Le moteur a réagi"
         }
@@ -400,7 +400,7 @@
       },
       "pair_result": {
         "title": "🔍 Résultat de l'appairage",
-        "description": "Le moteur a-t-il bougé légèrement après l'envoi de la commande d'appairage ?",
+        "description": "Le moteur a-t-il réagi à la commande d'appairage (mouvement, va-et-vient ou bips) ? La case est décochée par défaut : laisse-la décochée si rien ne s'est passé, la commande pourra être renvoyée.",
         "data": {
           "confirm": "Le moteur a réagi"
         }
