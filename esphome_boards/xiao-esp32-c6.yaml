@@ -1,0 +1,36 @@
+# Seeed studio Xiao ESP32-C6
+# https://wiki.seeedstudio.com/xiao_esp32c6_getting_started
+#
+# This board can switch between an on-board antenna and an external 
+# antenna (see board documentation).
+# Two internal GPIOs are used therefore: 
+# GPIO3 to enable the RF switch
+# GPIO14 to switch between on-board and external antenna
+# Both must be set to appropriate values. Otherwise signal strength from the board
+# is about -80dBm which means hardly any wifi connection possible.
+# This can for example be done using the following block in the main yaml file:
+# switch: 
+#  - platform: gpio
+#    pin: GPIO3
+#    id: wifi_switch
+#    restore_mode: ALWAYS_OFF
+#  - platform: gpio
+#    pin: GPIO14
+#    id: ext_antenna
+#    name: "external antenna"             # in this way it can be switched from HA
+#    restore_mode: RESTORE_DEFAULT_OFF
+
+substitutions:        # below is how I connected a "D-SUN CC1101" board
+  pin_sck: GPIO19     # SCK
+  pin_miso: GPIO18    # MISO
+  pin_mosi: GPIO20    # MOSI
+  pin_csn: GPIO21     # CSN
+  pin_gdo0: GPIO17    # GD00
+  pin_gdo2: GPIO16    # GD02
+
+esp32:
+  board: seeed_xiao_esp32c6
+  flash_size: 4MB
+  variant: esp32c6
+  framework:
+    type: esp-idf
