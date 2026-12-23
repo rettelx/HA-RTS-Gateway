@@ -44,6 +44,7 @@ from .const import (
     CONF_TILT,
     CONF_TILT_STEP_PERCENT,
     CONF_TILT_TIME_MS,
+    CONF_TOGGLE_COMMAND,
     CONF_TRANSMITTER_ID,
     COVER_DEVICE_TYPES,
     DEFAULT_CLOSE_TIME_MS,
@@ -56,6 +57,7 @@ from .const import (
     DEVICE_TYPE_TO_DEVICE_CLASS,
     DOMAIN,
     LONG_PRESS_MIN_S,
+    ONE_BUTTON_DEVICE_TYPES,
     SENSOR_SUN_BIT,
     SENSOR_WIND_BIT,
     SETMY_REPEATS,
@@ -67,6 +69,12 @@ from .const import (
     SomfyDeviceType,
     SomfyProtocol,
     device_type_label,
+)
+from .protocols import (
+    validate_address,
+    validate_command,
+    validate_frame_repeats,
+    validate_step_size,
 )
 
 # Radio actions are serialized per entity to avoid overlapping bursts.
@@ -105,6 +113,16 @@ _INVERT_COMMANDS = {
     SomfyCommand.DOWN: SomfyCommand.UP,
     SomfyCommand.STEP_UP: SomfyCommand.STEP_DOWN,
     SomfyCommand.STEP_DOWN: SomfyCommand.STEP_UP,
+}
+
+# Physical button emitted for each cycle of a one-button cover. MY is the
+# reference-compatible default; UP/DOWN accommodate receivers whose single
+# button is wired to one of those commands. No unvalidated 80-bit Toggle
+# encoding is introduced here.
+_ONE_BUTTON_COMMANDS = {
+    SomfyCommand.MY.value: SomfyCommand.MY,
+    SomfyCommand.UP.value: SomfyCommand.UP,
+    SomfyCommand.DOWN.value: SomfyCommand.DOWN,
 }
 
 
@@ -282,6 +300,12 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._address = str(device_config[CONF_ADDRESS])
         self._address_int = int(self._address)
         self._device_type = SomfyDeviceType(device_config[CONF_DEVICE_TYPE])
+        self._is_one_button = self._device_type in ONE_BUTTON_DEVICE_TYPES
+        self._toggle_command = _ONE_BUTTON_COMMANDS.get(
+            str(device_config.get(CONF_TOGGLE_COMMAND, SomfyCommand.MY.value)),
+            SomfyCommand.MY,
+        )
+        self._last_one_button_direction: str | None = None
         self._transmitter_id = device_config[CONF_TRANSMITTER_ID]
         self._protocol = SomfyProtocol(
             device_config.get(CONF_PROTOCOL, SomfyProtocol.RTS_56BIT)
@@ -293,7 +317,9 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         )
         my_position = device_config.get(CONF_MY_POSITION)
         self._my_position = (
-            _clamp(int(my_position)) if my_position is not None else None
+            _clamp(int(my_position))
+            if my_position is not None and not self._is_one_button
+            else None
         )
         self._linked_remote_addresses = [
             str(a) for a in device_config.get(CONF_LINKED_REMOTE_ADDRESSES, [])
@@ -302,6 +328,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._group_addresses = [
             str(a) for a in device_config.get(CONF_GROUP_ADDRESSES, [])
         ]
+        self._group_cycle_warning_logged = False
 
         self._attr_unique_id = f"{DOMAIN}_{self._address}"
         self._attr_device_info = DeviceInfo(
@@ -349,12 +376,9 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._tilt_track: dict[str, Any] | None = None
         self._tilt_track_task: asyncio.Task[None] | None = None
 
-        features = (
-            CoverEntityFeature.OPEN
-            | CoverEntityFeature.CLOSE
-            | CoverEntityFeature.STOP
-            | CoverEntityFeature.SET_POSITION
-        )
+        features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
+        if not self._is_one_button:
+            features |= CoverEntityFeature.SET_POSITION
         if self._tilt_supported:
             features |= (
                 CoverEntityFeature.OPEN_TILT
@@ -382,6 +406,15 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._removed = False
         self._goto_task: asyncio.Task[None] | None = None
 
+    def _current_cover_position(self, visited: set[int]) -> int:
+        """Return the position without revisiting cyclic group members."""
+        average = self._group_member_average(visited)
+        if average is not None:
+            return 100 - average if self._invert_position else average
+        if self._invert_position:
+            return 100 - self._position_estimator.position
+        return self._position_estimator.position
+
     @property
     def current_cover_position(self) -> int:
         """Return the current estimated position (HA convention: 100 open).
@@ -391,12 +424,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         With invert_position, the reported scale is flipped: the fully
         open cover reads 0 and the fully closed cover reads 100.
         """
-        average = self._group_member_average()
-        if average is not None:
-            return 100 - average if self._invert_position else average
-        if self._invert_position:
-            return 100 - self._position_estimator.position
-        return self._position_estimator.position
+        return self._current_cover_position(set())
 
     @property
     def current_cover_tilt_position(self) -> int | None:
@@ -405,39 +433,67 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             return None
         return self._tilt
 
-    @property
-    def is_closed(self) -> bool:
-        """Return whether the cover is closed."""
+    def _is_closed(self, visited: set[int]) -> bool:
+        """Return the closed state without revisiting cyclic members."""
+        if id(self) in visited:
+            self._log_group_cycle()
+            return self._position_estimator.position == 0
         if self._is_group:
-            members = self._group_members()
+            next_visited = visited | {id(self)}
+            members = self._group_members_for_traversal(next_visited)
             if members:
                 # A group is closed only when every member is.
-                return all(member.is_closed for member in members)
+                return all(member._is_closed(next_visited) for member in members)
         return self._position_estimator.position == 0
 
     @property
-    def is_closing(self) -> bool | None:
-        """Return whether the cover is closing."""
+    def is_closed(self) -> bool:
+        """Return whether the cover is closed."""
+        return self._is_closed(set())
+
+    def _is_closing(self, visited: set[int]) -> bool | None:
+        """Return the closing state without revisiting cyclic members."""
+        if id(self) in visited:
+            self._log_group_cycle()
+            return None
         if self._is_group:
-            members = self._group_members()
+            next_visited = visited | {id(self)}
+            members = self._group_members_for_traversal(next_visited)
             if members:
-                closing = any(member.is_closing for member in members)
+                closing = any(
+                    member._is_closing(next_visited) for member in members
+                )
                 return closing if closing else None
         if not self._position_estimator.is_moving:
             return None
         return self._position_estimator.direction == "down"
 
     @property
-    def is_opening(self) -> bool | None:
-        """Return whether the cover is opening."""
+    def is_closing(self) -> bool | None:
+        """Return whether the cover is closing."""
+        return self._is_closing(set())
+
+    def _is_opening(self, visited: set[int]) -> bool | None:
+        """Return the opening state without revisiting cyclic members."""
+        if id(self) in visited:
+            self._log_group_cycle()
+            return None
         if self._is_group:
-            members = self._group_members()
+            next_visited = visited | {id(self)}
+            members = self._group_members_for_traversal(next_visited)
             if members:
-                opening = any(member.is_opening for member in members)
+                opening = any(
+                    member._is_opening(next_visited) for member in members
+                )
                 return opening if opening else None
         if not self._position_estimator.is_moving:
             return None
         return self._position_estimator.direction == "up"
+
+    @property
+    def is_opening(self) -> bool | None:
+        """Return whether the cover is opening."""
+        return self._is_opening(set())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -453,6 +509,9 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             "invert": self._invert,
             "invert_position": self._invert_position,
             "my_position": self._my_position,
+            "one_button": self._is_one_button,
+            "toggle_command": self._toggle_command.value,
+            "last_one_button_direction": self._last_one_button_direction,
             "last_command": self._last_command.value if self._last_command else None,
             "linked_remote_addresses": self._linked_remote_addresses,
             "last_rx_rolling_code": self._last_rx_rolling_code,
@@ -480,6 +539,9 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             tilt = last_state.attributes.get("current_tilt_position")
             if self._tilt_supported and isinstance(tilt, (int, float)):
                 self._tilt = _clamp(int(tilt))
+            direction = last_state.attributes.get("last_one_button_direction")
+            if self._is_one_button and direction in ("up", "down"):
+                self._last_one_button_direction = direction
 
     async def async_will_remove_from_hass(self) -> None:
         """Unregister the entity."""
@@ -527,6 +589,11 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         step_size: int | None = None,
     ) -> None:
         """Transmit a radio command and register it for loopback filtering."""
+        step_size_value = step_size if step_size is not None else self._step_size
+        validate_address(self._address_int)
+        validate_command(command, self._protocol)
+        validate_frame_repeats(frame_repeats)
+        validate_step_size(step_size_value)
         # No rolling code passed: rf draws it inside the per-transmitter
         # lock, so the air order always matches the rolling-code order.
         rolling_code = await rf.async_send_command(
@@ -536,7 +603,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             command,
             protocol=self._protocol,
             frame_repeats=frame_repeats,
-            step_size=step_size if step_size is not None else self._step_size,
+            step_size=step_size_value,
         )
         # rf.async_send_command stamps recent_tx at air start so the RX
         # handler ignores the loopback (the gateway hears our bursts).
@@ -878,8 +945,73 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             self.async_write_ha_state()
             self._notify_parent_groups()
 
+    def _reject_one_button_unsupported(self) -> None:
+        """Reject operations that cannot be inferred from one button."""
+        if self._is_one_button:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
+
+    def _one_button_cycle_target(self) -> tuple[str, int] | None:
+        """Return the next (direction, target), or None to stop moving."""
+        estimator = self._position_estimator
+        if estimator.is_moving:
+            return None
+        # A group anchor must not erase a movement already in progress.
+        self._anchor_group_estimate()
+        position = estimator.position
+        if position >= 100:
+            return "down", 0
+        if position <= 0:
+            return "up", 100
+        # Match the reference one-button behavior at an intermediate
+        # position: reverse the last direction, defaulting to up/open.
+        if self._last_one_button_direction == "up":
+            return "down", 0
+        # Down or no history: the reference opens.
+        return "up", 100
+
+    def _apply_one_button_cycle(self) -> None:
+        """Apply one logical one-button press to the position estimate."""
+        if self._is_group:
+            # Each motor has its own cycle state; a group direction cannot
+            # be inferred safely. Legacy group entries fail closed on RX.
+            _LOGGER.warning(
+                "Ignoring one-button group frame for %s: unsupported group state",
+                self.entity_id,
+            )
+            return
+        target = self._one_button_cycle_target()
+        if target is None:
+            self._freeze_movement()
+        else:
+            direction, position = target
+            self._last_one_button_direction = direction
+            self._position_estimator.start(direction, position)
+            self._start_tracking()
+        self.async_write_ha_state()
+        self._notify_parent_groups()
+
+    async def _async_one_button_toggle(self) -> None:
+        """Emit the configured physical button and apply one cycle."""
+        if self._is_group:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
+        await self._async_send_command(self._toggle_command)
+        if self._removed:
+            return  # unloaded while the burst was queued
+        self._apply_one_button_cycle()
+
     async def async_open_cover(self, **kwargs: Any) -> None:
-        """Open the cover."""
+        """Open the cover, or cycle a one-button cover."""
+        if self._is_one_button:
+            await self._async_one_button_toggle()
+            return
         await self._async_send_command(SomfyCommand.UP)
         if self._removed:
             return  # unloaded while the burst was queued
@@ -892,7 +1024,10 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._notify_parent_groups()
 
     async def async_close_cover(self, **kwargs: Any) -> None:
-        """Close the cover."""
+        """Close the cover, or cycle a one-button cover."""
+        if self._is_one_button:
+            await self._async_one_button_toggle()
+            return
         await self._async_send_command(SomfyCommand.DOWN)
         if self._removed:
             return  # unloaded while the burst was queued
@@ -905,7 +1040,15 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._notify_parent_groups()
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
-        """Stop the cover."""
+        """Stop the cover without starting an idle one-button motor."""
+        if self._is_one_button:
+            if self._position_estimator.is_moving:
+                await self._async_one_button_toggle()
+            else:
+                self._freeze_movement()
+                self.async_write_ha_state()
+                self._notify_parent_groups()
+            return
         if self._position_estimator.is_moving:
             await self._async_stop_at_target()
         else:
@@ -926,6 +1069,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         **kwargs: Any,
     ) -> None:
         """Move the cover to a specific position."""
+        self._reject_one_button_unsupported()
         target = int(kwargs["position"])
         if self._invert_position:
             target = 100 - target  # the user thinks in "% closed"
@@ -1122,15 +1266,59 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                     members.append(entity)
         return members
 
-    def _group_member_average(self) -> int | None:
-        """Average position of the live members (display scale)."""
+    def _log_group_cycle(self) -> None:
+        """Log a cyclic group configuration once per entity."""
+        if not self._group_cycle_warning_logged:
+            self._group_cycle_warning_logged = True
+            _LOGGER.warning(
+                "Group cycle detected at %s; cyclic members are ignored",
+                self.entity_id,
+            )
+
+    def _group_members_for_traversal(
+        self, visited: set[int]
+    ) -> list[SomfyRTSCover]:
+        """Return members outside the current group traversal path."""
+        members: list[SomfyRTSCover] = []
+        for member in self._group_members():
+            if id(member) in visited:
+                self._log_group_cycle()
+                continue
+            members.append(member)
+        return members
+
+    def _would_create_group_cycle(self, member: SomfyRTSCover) -> bool:
+        """Return whether adding member to this group would close a cycle."""
+        pending = [self]
+        visited: set[int] = set()
+        while pending:
+            current = pending.pop()
+            if current is member:
+                return True
+            marker = id(current)
+            if marker in visited:
+                continue
+            visited.add(marker)
+            pending.extend(current._parent_groups())
+        return False
+
+    def _group_member_average(self, visited: set[int] | None = None) -> int | None:
+        """Average position of live members outside the traversal path."""
+        visited = visited if visited is not None else set()
+        if id(self) in visited:
+            self._log_group_cycle()
+            return None
         if not self._is_group:
             return None
-        members = self._group_members()
+        next_visited = visited | {id(self)}
+        members = self._group_members_for_traversal(next_visited)
         if not members:
             return None
         return round(
-            sum(member.current_cover_position for member in members) / len(members)
+            sum(
+                member._current_cover_position(next_visited) for member in members
+            )
+            / len(members)
         )
 
     def _anchor_group_estimate(self) -> None:
@@ -1203,10 +1391,15 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         for member in self._group_members():
             member.async_track_group_native_my()
 
-    def _track_members_tilt_step(self, up: bool) -> None:
-        """Apply one tilt step to the member estimates."""
+    def _track_members_tilt_step(self, up: bool, step: int = 0) -> None:
+        """Apply one tilt step to the member estimates.
+
+        ``step`` is the received wheel value on RX. Local TX group
+        mirroring leaves it at zero and therefore uses each member's
+        configured estimate unchanged.
+        """
         for member in self._group_members():
-            member._apply_rx_step(up)
+            member._apply_rx_step(up, step)
 
     def _track_members_tilt_snap(self, target: int) -> None:
         """Snap the member tilt estimates after a group tilt movement."""
@@ -1390,6 +1583,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
 
     async def async_goto_my_position(self) -> None:
         """Move the cover to its configured My (favorite) position."""
+        self._reject_one_button_unsupported()
         if self._my_position is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -1410,6 +1604,7 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
 
     def async_set_my_position(self, position: int) -> None:
         """Store a new My (favorite) position (display scale)."""
+        self._reject_one_button_unsupported()
         self._my_position = _clamp(int(position))
         # Do NOT write self._device_config[CONF_MY_POSITION] here: the device
         # dict lives inside entry.data, and mutating it in place makes the
@@ -1509,12 +1704,14 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         Only meaningful for native motors (simulate_my disabled): the
         motor stores its current physical position as the favorite.
         """
+        self._reject_one_button_unsupported()
         await self._async_send_command(
             SomfyCommand.MY, frame_repeats=SETMY_REPEATS
         )
 
     def async_recalibrate(self) -> None:
         """Start a cycle to the nearest end stop to re-anchor the estimate."""
+        self._reject_one_button_unsupported()
         if self._recal_task is not None and not self._recal_task.done():
             return
         self._recal_task = self._hass.async_create_task(
@@ -1561,11 +1758,27 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         # owns the reference then.
         self._recal_task = None
 
-    def _apply_rx_step(self, up: bool) -> None:
+    def _rx_tilt_step_percent(self, step: int) -> int:
+        """Estimate tilt delta from the received wheel step.
+
+        The configured percentage describes a frame at ``_step_size``.
+        Scale it linearly for another wheel value; zero/invalid values
+        retain the configured fallback. This remains an estimate until
+        calibrated against the actual remote and motor.
+        """
+        configured = self._tilt_step_percent
+        if configured <= 0:
+            return 0
+        if step <= 0 or self._step_size <= 0:
+            return configured
+        return max(1, round(configured * step / self._step_size))
+
+    def _apply_rx_step(self, up: bool, step: int = 0) -> None:
         """Apply a step command received over the air to the tilt estimate."""
         if not self._tilt_supported:
             return
-        self._tilt = _clamp(self._tilt + (self._tilt_step_percent if up else -self._tilt_step_percent))
+        delta = self._rx_tilt_step_percent(step)
+        self._tilt = _clamp(self._tilt + (delta if up else -delta))
         self.async_write_ha_state()
 
     def _cancel_press(self) -> None:
@@ -1753,6 +1966,20 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         self._last_rx_device = device
         self._last_rx_step = step or None
 
+        if self._is_one_button and command in (
+            SomfyCommand.MY,
+            SomfyCommand.TOGGLE,
+            self._toggle_command,
+        ):
+            # On these receivers MY is the one-button cycle, not a
+            # favorite/long-MY operation. Only the first frame acts;
+            # repeats just refresh the diagnostic attributes.
+            if repeat == 1:
+                self._apply_one_button_cycle()
+            else:
+                self.async_write_ha_state()
+            return
+
         if command == SomfyCommand.MY:
             # MY/STOP is one physical button (0x1): short press = stop or
             # favorite, long press = memorize the current position.
@@ -1805,12 +2032,12 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             # The motor stops, the estimate freezes where it is.
             self._freeze_movement()
         elif command == SomfyCommand.STEP_UP:
-            self._apply_rx_step(up=True)
+            self._apply_rx_step(up=True, step=step)
             if self._is_group:
-                self._track_members_tilt_step(up=True)
+                self._track_members_tilt_step(up=True, step=step)
         elif command == SomfyCommand.STEP_DOWN:
-            self._apply_rx_step(up=False)
+            self._apply_rx_step(up=False, step=step)
             if self._is_group:
-                self._track_members_tilt_step(up=False)
+                self._track_members_tilt_step(up=False, step=step)
         self.async_write_ha_state()
         self._notify_parent_groups()

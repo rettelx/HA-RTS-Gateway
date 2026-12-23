@@ -153,6 +153,131 @@ def test_open_close_stop_send_commands(hass, fake_rf, no_timer):
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    "device_type", ["garage1", "lgate1", "cgate1", "rgate1"]
+)
+def test_one_button_tx_cycles_and_idle_stop_is_silent(
+    hass, fake_rf, no_timer, device_type
+):
+    async def scenario():
+        entity = build_cover(hass, device_type=device_type)
+        await entity.async_added_to_hass()
+        entity.async_set_current_position(0)
+
+        await entity.async_open_cover()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert entity.is_opening is True
+
+        await entity.async_stop_cover()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert entity.is_opening is None
+        count = len(fake_rf.sent)
+        await entity.async_stop_cover()
+        assert len(fake_rf.sent) == count  # no idle MY/favorite launch
+
+        entity.async_set_current_position(100)
+        await entity.async_close_cover()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert entity.is_closing is True
+
+    asyncio.run(scenario())
+
+
+def test_one_button_toggle_command_is_configurable(hass, fake_rf, no_timer):
+    async def scenario():
+        entity = build_cover(
+            hass, device_type="garage1", toggle_command="UP"
+        )
+        await entity.async_added_to_hass()
+        entity.async_set_current_position(0)
+        await entity.async_open_cover()
+        assert fake_rf.sent[-1]["command"] == "UP"
+
+    asyncio.run(scenario())
+
+
+def test_one_button_rx_my_and_toggle_cycle_once_per_press(hass, no_timer):
+    entity = build_cover(hass, device_type="garage1")
+    entity.async_set_current_position(0)
+
+    entity.async_update_from_rx(SomfyCommand.MY, 1, "remote", 0, 1)
+    assert entity._position_estimator.direction == "up"
+    entity.async_update_from_rx(SomfyCommand.MY, 1, "remote", 0, 2)
+    assert entity._position_estimator.direction == "up"  # repeat is not a new cycle
+
+    entity.async_update_from_rx(SomfyCommand.MY, 2, "remote", 0, 1)
+    assert not entity._position_estimator.is_moving
+    assert entity._press is None  # never enter favorite/long-MY tracking
+
+    entity.async_set_current_position(100)
+    entity.async_update_from_rx(SomfyCommand.TOGGLE, 3, "remote", 0, 1)
+    assert entity._position_estimator.direction == "down"
+
+
+def test_one_button_intermediate_cycle_reverses_last_direction(hass, no_timer):
+    entity = build_cover(hass, device_type="garage1")
+    entity.async_set_current_position(50)
+
+    # No history: the reference defaults to opening.
+    entity.async_update_from_rx(SomfyCommand.MY, 1, "remote")
+    assert entity._position_estimator.direction == "up"
+    assert entity._position_estimator.target == 100
+
+    # Stop while keeping the last direction up; the next press reverses it.
+    entity.async_update_from_rx(SomfyCommand.MY, 2, "remote")
+    entity.async_set_current_position(50)
+    entity.async_update_from_rx(SomfyCommand.MY, 3, "remote")
+    assert entity._position_estimator.direction == "down"
+    assert entity._position_estimator.target == 0
+
+    # Stop while keeping the last direction down; the next press reverses it.
+    entity.async_update_from_rx(SomfyCommand.MY, 4, "remote")
+    entity.async_set_current_position(50)
+    entity.async_update_from_rx(SomfyCommand.MY, 5, "remote")
+    assert entity._position_estimator.direction == "up"
+    assert entity._position_estimator.target == 100
+
+
+def test_one_button_rejects_positioning_and_favorite_actions(hass, fake_rf):
+    async def scenario():
+        entity = build_cover(hass, device_type="garage1")
+        await entity.async_added_to_hass()
+        assert CoverEntityFeature.SET_POSITION not in entity.supported_features
+
+        with pytest.raises(ServiceValidationError):
+            await entity.async_set_cover_position(position=50)
+        with pytest.raises(ServiceValidationError):
+            await entity.async_goto_my_position()
+        with pytest.raises(ServiceValidationError):
+            await entity.async_memorize_my_position()
+        with pytest.raises(ServiceValidationError):
+            entity.async_recalibrate()
+        with pytest.raises(ServiceValidationError):
+            entity.async_set_my_position(40)
+        with pytest.raises(ServiceValidationError):
+            entity.async_set_my_position_persisted(40)
+        assert entity._my_position is None
+        assert fake_rf.sent == []
+
+    asyncio.run(scenario())
+
+
+def test_one_button_group_fails_closed(hass, fake_rf, no_timer):
+    async def scenario():
+        entity = build_cover(hass, device_type="garage1", is_group=True)
+        await entity.async_added_to_hass()
+
+        with pytest.raises(ServiceValidationError):
+            await entity.async_open_cover()
+        assert fake_rf.sent == []
+
+        # Legacy group RX is ignored rather than guessing member directions.
+        entity.async_update_from_rx(SomfyCommand.MY, 1, "remote")
+        assert not entity._position_estimator.is_moving
+
+    asyncio.run(scenario())
+
+
 def test_set_cover_position(hass, fake_rf, no_timer):
     async def scenario():
         entity = build_cover(hass)
@@ -738,7 +863,7 @@ def test_rx_updates_position_tracking(hass, fake_rf, no_timer, monkeypatch):
 def test_rx_step_updates_tilt(hass):
     entity = build_cover(hass, protocol="rts_80bit", tilt=True, tilt_step_percent=10)
     entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 5)
-    assert entity.current_cover_tilt_position == 10
+    assert entity.current_cover_tilt_position == 1  # 10% * 5 / 100, minimum 1
     entity.async_update_from_rx(SomfyCommand.STEP_DOWN, 2, "remote", 5)
     assert entity.current_cover_tilt_position == 0
 
@@ -746,6 +871,43 @@ def test_rx_step_updates_tilt(hass):
     plain = build_cover(hass)
     plain.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 5)
     assert plain.current_cover_tilt_position is None
+
+
+def test_rx_step_scales_and_zero_uses_configured_fallback(hass):
+    entity = build_cover(
+        hass,
+        protocol="rts_80bit",
+        tilt=True,
+        tilt_step_percent=10,
+        step_size=100,
+    )
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50)
+    assert entity.current_cover_tilt_position == 5
+
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 0)
+    assert entity.current_cover_tilt_position == 15
+
+    invalid_config = build_cover(
+        hass,
+        protocol="rts_80bit",
+        tilt=True,
+        tilt_step_percent=10,
+        step_size=0,
+    )
+    invalid_config.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50)
+    assert invalid_config.current_cover_tilt_position == 10
+
+
+def test_rx_step_with_nonpositive_configuration_is_noop(hass):
+    entity = build_cover(
+        hass,
+        protocol="rts_80bit",
+        tilt=True,
+        tilt_step_percent=0,
+        step_size=100,
+    )
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50)
+    assert entity.current_cover_tilt_position == 0
 
 
 def test_rx_repeats_do_not_restart_the_estimator(hass, no_timer, monkeypatch):
@@ -782,11 +944,11 @@ def test_rx_step_repeats_apply_once(hass):
     entity = build_cover(hass, protocol="rts_80bit", tilt=True, tilt_step_percent=10)
     for repeat in (1, 2, 3):
         entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 5, repeat)
-    assert entity.current_cover_tilt_position == 10
+    assert entity.current_cover_tilt_position == 1
 
     # Nouveau rolling code : deuxieme pas.
     entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 5, 1)
-    assert entity.current_cover_tilt_position == 20
+    assert entity.current_cover_tilt_position == 2
 
 
 def test_rx_sensor_updates_alarm_attributes(hass):
@@ -932,7 +1094,7 @@ def test_invert_swaps_tilt_steps(hass, fake_rf, monkeypatch):
 
         # Pas radio STEP_UP recu -> inclinaison logique descendante.
         entity.async_update_from_rx(SomfyCommand.STEP_UP, 3, "remote", 5)
-        assert entity.current_cover_tilt_position == 40 - 10
+        assert entity.current_cover_tilt_position == 40 - 1
 
     asyncio.run(scenario())
 
@@ -1880,6 +2042,110 @@ def build_group_with_members(hass, members_config=None, **group_overrides):
     return group, members
 
 
+def build_group_graph(hass, configs):
+    """Des groupes et membres relies dans une meme entree."""
+    from conftest import make_runtime_data
+
+    entry = FakeConfigEntry(
+        data={
+            "devices": [],
+            "sensors": [],
+            "transmitter_id": "radio_frequency.test_radio",
+            "enable_rx": True,
+        },
+        runtime_data=make_runtime_data(),
+    )
+    hass.data.setdefault("rts_gateway", {})["rolling_codes"] = RollingCodeStore(hass)
+    entities = {}
+    for entity_id, overrides in configs:
+        entity = SomfyRTSCover(hass, entry, make_device(**overrides))
+        prepare_entity(entity, entity_id)
+        entry.runtime_data.entities[entity_id] = entity
+        entities[entity_id] = entity
+    hass.config_entries.entries.append(entry)
+    return entities
+
+
+def test_nested_group_average_remains_acyclic(hass, caplog):
+    """Une imbrication sans cycle conserve la moyenne des feuilles."""
+    entities = build_group_graph(
+        hass,
+        [
+            ("cover.root", {"address": "1500000", "is_group": True}),
+            (
+                "cover.nested",
+                {
+                    "address": "1500001",
+                    "is_group": True,
+                    "group_addresses": ["1500000"],
+                },
+            ),
+            (
+                "cover.leaf_open",
+                {"address": "10000000", "group_addresses": ["1500001"]},
+            ),
+            (
+                "cover.leaf_closed",
+                {"address": "10000001", "group_addresses": ["1500001"]},
+            ),
+        ],
+    )
+    entities["cover.leaf_open"]._position_estimator.restore(100)
+    entities["cover.leaf_closed"]._position_estimator.restore(0)
+
+    assert entities["cover.nested"].current_cover_position == 50
+    assert entities["cover.root"].current_cover_position == 50
+    assert "Group cycle detected" not in caplog.text
+
+
+def test_cyclic_group_properties_terminate(hass, caplog):
+    """Un cycle deja present ne provoque plus de RecursionError."""
+    entities = build_group_graph(
+        hass,
+        [
+            (
+                "cover.group_a",
+                {
+                    "address": "1500000",
+                    "is_group": True,
+                    "group_addresses": ["1500001"],
+                },
+            ),
+            (
+                "cover.group_b",
+                {
+                    "address": "1500001",
+                    "is_group": True,
+                    "group_addresses": ["1500000"],
+                },
+            ),
+            ("cover.unrelated", {"address": "10000000"}),
+        ],
+    )
+    first = entities["cover.group_a"]
+    second = entities["cover.group_b"]
+    first._position_estimator.restore(10)
+    second._position_estimator.restore(20)
+
+    for entity in (first, second):
+        assert 0 <= entity.current_cover_position <= 100
+        assert isinstance(entity.is_closed, bool)
+        assert entity.is_closing is None
+        assert entity.is_opening is None
+
+    unrelated = entities["cover.unrelated"]
+    assert not first._would_create_group_cycle(unrelated)
+
+    visited = {id(first)}
+    assert first._current_cover_position(visited) == 10
+    assert first._is_closed(visited) is False
+    assert first._is_closing(visited) is None
+    assert first._is_opening(visited) is None
+
+    assert "Group cycle detected" in caplog.text
+    warning_count = caplog.text.count("Group cycle detected")
+    assert 0 <= first.current_cover_position <= 100
+    assert caplog.text.count("Group cycle detected") == warning_count
 
 
 def test_group_tick_waits_for_members(hass, fake_rf, no_timer, monkeypatch):
@@ -2532,14 +2798,38 @@ def test_group_rx_down_and_steps_propagate(hass, fake_rf, no_timer):
         assert member._shadow_tracking is True
 
     group.async_update_from_rx(SomfyCommand.STEP_UP, 6, None, 5)
-    assert group.current_cover_tilt_position == 7
+    assert group.current_cover_tilt_position == 1
     for member in members:
-        assert member.current_cover_tilt_position == 7
+        assert member.current_cover_tilt_position == 1
 
     group.async_update_from_rx(SomfyCommand.STEP_DOWN, 7, None, 5)
     assert group.current_cover_tilt_position == 0
     for member in members:
         assert member.current_cover_tilt_position == 0
+
+def test_group_rx_step_uses_each_members_configuration(hass, fake_rf, no_timer):
+    member_config = {
+        "device_type": "blind",
+        "protocol": "rts_80bit",
+        "tilt": True,
+        "tilt_step_percent": 10,
+        "step_size": 100,
+    }
+    group, members = build_group_with_members(
+        hass,
+        members_config=[dict(member_config), dict(member_config)],
+        device_type="blind",
+        protocol="rts_80bit",
+        tilt=True,
+        tilt_step_percent=10,
+        step_size=100,
+    )
+
+    group.async_update_from_rx(SomfyCommand.STEP_UP, 6, None, 50)
+    assert group.current_cover_tilt_position == 5
+    for member in members:
+        assert member.current_cover_tilt_position == 5
+
 
 def test_goto_my_position_without_position_raises(hass, fake_rf, no_timer):
     """Regression: no My position configured -> clean validation error,

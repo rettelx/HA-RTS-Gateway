@@ -25,6 +25,7 @@ from .const import (
     CONF_SIMULATE_MY,
     COVER_DEVICE_TYPES,
     DOMAIN,
+    ONE_BUTTON_DEVICE_TYPES,
     SomfyDeviceType,
 )
 from .sensor import config_my_position, find_cover_entity
@@ -45,6 +46,7 @@ async def async_setup_entry(
         SomfyRTSMyPositionNumber(hass, entry, device)
         for device in entry.data.get("devices", [])
         if SomfyDeviceType(device.get(CONF_DEVICE_TYPE)) in COVER_DEVICE_TYPES
+        and SomfyDeviceType(device.get(CONF_DEVICE_TYPE)) not in ONE_BUTTON_DEVICE_TYPES
         and bool(device.get(CONF_SIMULATE_MY, True))
     ]
     async_add_entities(entities)

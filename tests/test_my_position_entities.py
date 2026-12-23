@@ -122,6 +122,16 @@ def setup_both(hass, devices):
     return entry, sensors, numbers
 
 
+def test_one_button_has_no_my_sensor_or_slider(hass):
+    """Legacy favorite values do not create entities for one-button covers."""
+    devices = [make_device(device_type="garage1", my_position=50)]
+    entry, sensors, numbers = setup_both(hass, devices)
+
+    assert sensors == []
+    assert numbers == []
+    assert add_cover(hass, entry, devices[0])._my_position is None
+
+
 def test_number_set_value_updates_cover_and_persists(hass):
     """Le slider ecrit la position sur le cover et dans l'entree."""
     devices = [make_device(my_position=30)]

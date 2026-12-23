@@ -162,6 +162,30 @@ def test_rx_updates(hass):
     assert entity.extra_state_attributes["last_rx_device"] == "remote"
 
 
+def test_rx_step_scales_brightness_and_zero_falls_back(hass):
+    entity = build_light(hass, brightness_step_percent=5, step_size=100)
+    entity._brightness = 100
+
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50)
+    assert entity.brightness == 106  # 12 * 50 / 100
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 0)
+    assert entity.brightness == 118  # configured 5% fallback = 12
+    entity.async_update_from_rx(SomfyCommand.STEP_DOWN, 3, "remote", 25)
+    assert entity.brightness == 115  # 12 * 25 / 100 = 3
+
+
+def test_rx_scaled_step_repeats_apply_once(hass):
+    entity = build_light(hass, brightness_step_percent=5, step_size=100)
+    entity._brightness = 100
+
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50, repeat)
+    assert entity.brightness == 106
+
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 50, 1)
+    assert entity.brightness == 112
+
+
 def test_update_linked_remotes(hass):
     """Regression: linked remote updates must work for lights too."""
     entity = build_light(hass, linked_remote_addresses=[])
