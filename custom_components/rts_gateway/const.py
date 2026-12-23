@@ -80,6 +80,9 @@ class SomfyCommand(StrEnum):
     STEP_UP = "STEP_UP"
     STEP_DOWN = "STEP_DOWN"
     SENSOR = "SENSOR"
+    TOGGLE = "TOGGLE"
+    FLAG = "FLAG"
+    SUN_FLAG = "SUN_FLAG"
 
 
 # How the cover is stopped at an intermediate position:
@@ -172,9 +175,23 @@ DEFAULT_BRIGHTNESS_STEP_PERCENT = 5
 
 # Device types routed to each platform
 TILT_DEVICE_TYPES = frozenset({SomfyDeviceType.BLIND})
-# Device types without distinct Up/Down commands: flipping them is
-# meaningless.
-FLIP_COMMAND_EXCLUDED_DEVICE_TYPES = frozenset({SomfyDeviceType.GARAGE_1BUTTON})
+# Device types driven by one cyclic button rather than distinct Up/Down
+# commands. MY is the compatibility TX path used by the reference for
+# these devices; Toggle is accepted on RX as the same logical cycle.
+ONE_BUTTON_DEVICE_TYPES = frozenset(
+    {
+        SomfyDeviceType.GARAGE_1BUTTON,
+        SomfyDeviceType.GATE_LEFT_1BUTTON,
+        SomfyDeviceType.GATE_CENTER_1BUTTON,
+        SomfyDeviceType.GATE_RIGHT_1BUTTON,
+    }
+)
+# Flipping commands is meaningless without distinct Up/Down buttons.
+FLIP_COMMAND_EXCLUDED_DEVICE_TYPES = ONE_BUTTON_DEVICE_TYPES
+# Receivers and one-button covers expose the same physical-button choice.
+TOGGLE_COMMAND_DEVICE_TYPES = ONE_BUTTON_DEVICE_TYPES | frozenset(
+    {SomfyDeviceType.SOCKET, SomfyDeviceType.LIGHT}
+)
 
 COVER_DEVICE_TYPES = frozenset(
     {
@@ -290,6 +307,7 @@ SERVICE_SEND_PROG = "send_prog"
 SERVICE_MEMORIZE_MY_POSITION = "memorize_my_position"
 SERVICE_SEND_COMMAND = "send_command"
 SERVICE_SEND_STEP_COMMAND = "send_step_command"
+SERVICE_SEND_SENSOR_STATE = "send_sensor_state"
 SERVICE_LINK_REMOTE = "link_remote"
 SERVICE_UNLINK_REMOTE = "unlink_remote"
 SERVICE_ADD_TO_GROUP = "add_to_group"
