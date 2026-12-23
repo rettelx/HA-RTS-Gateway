@@ -42,7 +42,15 @@ def _module_source(module_name):
 
 
 def _entity_platforms():
-    for platform in ("cover", "switch", "light", "button", "binary_sensor"):
+    for platform in (
+        "cover",
+        "switch",
+        "light",
+        "button",
+        "binary_sensor",
+        "sensor",
+        "number",
+    ):
         yield platform, _module_source(platform)
 
 
@@ -70,6 +78,15 @@ def fr_fixture():
 def test_en_fr_parity(strings, fr):
     """EN/FR: same structure, same keys (docs-*, translations)."""
     assert _leaf_keys(strings) == _leaf_keys(fr)
+
+
+def test_repair_issue_translations(strings, fr):
+    """Les repairs ont un titre, une description et leur placeholder EN/FR."""
+    for translations in (strings, fr):
+        issue = translations["issues"]["transmitter_missing"]
+        assert issue["title"]
+        assert issue["description"]
+        assert "{transmitter}" in issue["description"]
 
 
 @pytest.mark.parametrize("language", ["en", "de"])
