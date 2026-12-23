@@ -135,6 +135,9 @@ send_command:
             - "PROG"
             - "STEP_UP"
             - "STEP_DOWN"
+            - "FLAG"
+            - "SUN_FLAG"
+            - "TOGGLE"
           mode: dropdown
     repeat:
       required: false
@@ -174,6 +177,30 @@ send_step_command:
         number:
           min: 0
           max: 50
+send_sensor_state:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: rts_gateway
+          domain: binary_sensor
+    wind:
+      required: true
+      selector:
+        boolean:
+    sun:
+      required: true
+      selector:
+        boolean:
+    repeat:
+      required: false
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 50
+
 add_to_group:
   fields:
     entity_id:

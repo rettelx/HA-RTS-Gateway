@@ -36,7 +36,7 @@
           "tilt_step_percent": "Variation d'inclinaison par trame de pas (%)",
           "tilt_time_ms": "Durée du parcours complet d'inclinaison du moteur (ms)",
           "step_size": "Taille de pas envoyée dans les trames",
-          "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+          "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
           "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)"
         },
         "data_description": {
@@ -80,7 +80,7 @@
           "tilt": "Activer le contrôle d'inclinaison (stores vénitiens)",
           "tilt_step_percent": "Variation d'inclinaison par trame de pas (%)",
           "tilt_time_ms": "Durée du parcours complet d'inclinaison du moteur (ms)",
-          "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+          "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
           "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)",
           "step_size": "Taille de pas envoyée dans les trames"
         },
@@ -125,7 +125,7 @@
           "radio": {
             "name": "📡 Radio et boutons",
             "data": {
-              "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+              "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
               "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)",
               "step_size": "Taille de pas envoyée dans les trames"
             },
@@ -267,7 +267,7 @@
           "radio": {
             "name": "📡 Radio et boutons",
             "data": {
-              "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+              "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
               "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)",
               "step_size": "Taille de pas envoyée dans les trames"
             }
@@ -322,7 +322,7 @@
           "tilt_step_percent": "Variation d'inclinaison par trame de pas (%)",
           "tilt_time_ms": "Durée du parcours complet d'inclinaison du moteur (ms)",
           "step_size": "Taille de pas envoyée dans les trames",
-          "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+          "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
           "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)"
         }
       },
@@ -338,7 +338,7 @@
           "tilt": "Activer le contrôle d'inclinaison (stores vénitiens)",
           "tilt_step_percent": "Variation d'inclinaison par trame de pas (%)",
           "tilt_time_ms": "Durée du parcours complet d'inclinaison du moteur (ms)",
-          "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+          "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
           "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)",
           "step_size": "Taille de pas envoyée dans les trames"
         },
@@ -383,7 +383,7 @@
           "radio": {
             "name": "📡 Radio et boutons",
             "data": {
-              "toggle_command": "Commande de bascule (prises et récepteurs d'éclairage)",
+              "toggle_command": "Bouton physique de bascule (prises, éclairages et équipements une bouton)",
               "brightness_step_percent": "Variation de luminosité par trame de pas (%) (éclairage 80 bits uniquement)",
               "step_size": "Taille de pas envoyée dans les trames"
             },
@@ -531,6 +531,9 @@
     "command_failed": "La commande a échoué : {error}",
     "not_a_group": "L'entité {entity_id} n'est pas un groupe RTS.",
     "group_in_itself": "Le groupe {group} ne peut pas être ajouté à lui-même.",
+    "group_cycle": "Ajouter {entity_id} à {group} créerait une relation cyclique entre les groupes.",
+    "group_transmitter_mismatch": "Le membre {entity_id} utilise le transmetteur {member_transmitter}, mais le groupe {group} utilise {group_transmitter}. Les membres d'un groupe doivent partager le même transmetteur.",
+    "group_pairing_failed": "La mise à jour du groupe s'est arrêtée sur {entity_id} après {completed} membre(s) traité(s). Vérifiez chaque moteur avant de réessayer, car PROG bascule l'appairage : {error}",
     "already_in_group": "{entity_id} est déjà membre du groupe {group}.",
     "not_in_group": "{entity_id} n'est pas membre du groupe {group}."
   },
@@ -651,7 +654,7 @@
     },
     "send_command": {
       "name": "Envoyer une commande brute",
-      "description": "Envoie n'importe quelle commande RTS sur l'adresse du volet (PROG permet d'appairer d'autres moteurs à un groupe).",
+      "description": "Envoie une commande RTS sur l'adresse du volet. PROG peut appairer ou désappairer des moteurs ; FLAG, SUN_FLAG et TOGGLE peuvent provoquer des actions propres au récepteur. À utiliser avec prudence.",
       "fields": {
         "entity_id": {
           "name": "Entité",
@@ -682,6 +685,28 @@
         "step_size": {
           "name": "Taille de pas",
           "description": "La taille de pas envoyée dans les trames (1-127)."
+        },
+        "repeat": {
+          "name": "Répétitions",
+          "description": "Répétitions de trames supplémentaires (0-50)."
+        }
+      }
+    },
+    "send_sensor_state": {
+      "name": "Envoyer l'état d'un capteur virtuel",
+      "description": "Envoie l'état vent/soleil depuis une adresse de capteur virtuel déclarée sans consommer de code tournant. Utiliser une adresse dédiée appairée au moteur ; la compatibilité et l'appairage réels doivent être validés sur matériel.",
+      "fields": {
+        "entity_id": {
+          "name": "Entité",
+          "description": "Le capteur binaire vent ou soleil du capteur virtuel déclaré."
+        },
+        "wind": {
+          "name": "Vent",
+          "description": "État de l'alarme vent à transmettre."
+        },
+        "sun": {
+          "name": "Soleil",
+          "description": "État de l'alarme soleil à transmettre."
         },
         "repeat": {
           "name": "Répétitions",

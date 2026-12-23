@@ -36,7 +36,7 @@
           "tilt_step_percent": "Tilt change per step frame (%)",
           "tilt_time_ms": "Full tilt travel time for a tilt motor (ms)",
           "step_size": "Step size sent in frames",
-          "toggle_command": "Toggle command (plugs and lighting receivers)",
+          "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
           "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)"
         },
         "data_description": {
@@ -80,7 +80,7 @@
           "tilt": "Enable tilt control (venetian blinds)",
           "tilt_step_percent": "Tilt change per step frame (%)",
           "tilt_time_ms": "Full tilt travel time for a tilt motor (ms)",
-          "toggle_command": "Toggle command (plugs and lighting receivers)",
+          "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
           "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)",
           "step_size": "Step size sent in frames"
         },
@@ -125,7 +125,7 @@
           "radio": {
             "name": "📡 Radio & buttons",
             "data": {
-              "toggle_command": "Toggle command (plugs and lighting receivers)",
+              "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
               "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)",
               "step_size": "Step size sent in frames"
             },
@@ -267,7 +267,7 @@
           "radio": {
             "name": "📡 Radio & buttons",
             "data": {
-              "toggle_command": "Toggle command (plugs and lighting receivers)",
+              "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
               "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)",
               "step_size": "Step size sent in frames"
             }
@@ -322,7 +322,7 @@
           "tilt_step_percent": "Tilt change per step frame (%)",
           "tilt_time_ms": "Full tilt travel time for a tilt motor (ms)",
           "step_size": "Step size sent in frames",
-          "toggle_command": "Toggle command (plugs and lighting receivers)",
+          "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
           "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)"
         }
       },
@@ -338,7 +338,7 @@
           "tilt": "Enable tilt control (venetian blinds)",
           "tilt_step_percent": "Tilt change per step frame (%)",
           "tilt_time_ms": "Full tilt travel time for a tilt motor (ms)",
-          "toggle_command": "Toggle command (plugs and lighting receivers)",
+          "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
           "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)",
           "step_size": "Step size sent in frames"
         },
@@ -383,7 +383,7 @@
           "radio": {
             "name": "📡 Radio & buttons",
             "data": {
-              "toggle_command": "Toggle command (plugs and lighting receivers)",
+              "toggle_command": "Physical toggle button (plugs, lights and one-button covers)",
               "brightness_step_percent": "Brightness change per step frame (%) (80-bit lights only)",
               "step_size": "Step size sent in frames"
             },
@@ -531,6 +531,9 @@
     "command_failed": "The command failed: {error}",
     "not_a_group": "The entity {entity_id} is not an RTS group.",
     "group_in_itself": "The group {group} cannot be added to itself.",
+    "group_cycle": "Adding {entity_id} to {group} would create a cyclic group relationship.",
+    "group_transmitter_mismatch": "The member {entity_id} uses transmitter {member_transmitter}, but group {group} uses {group_transmitter}. Group members must share the same transmitter.",
+    "group_pairing_failed": "Group update stopped at {entity_id} after {completed} completed member(s). Check every motor before retrying because PROG toggles pairing: {error}",
     "already_in_group": "{entity_id} is already a member of the group {group}.",
     "not_in_group": "{entity_id} is not a member of the group {group}."
   },
@@ -651,7 +654,7 @@
     },
     "send_command": {
       "name": "Send raw command",
-      "description": "Sends any RTS command on the cover's address (pair extra motors to a group with PROG).",
+      "description": "Sends an RTS command on the cover's address. PROG can pair or unpair motors; FLAG, SUN_FLAG and TOGGLE may trigger receiver-specific actions. Use with caution.",
       "fields": {
         "entity_id": {
           "name": "Entity",
@@ -682,6 +685,28 @@
         "step_size": {
           "name": "Step size",
           "description": "The step size sent in the frames (1-127)."
+        },
+        "repeat": {
+          "name": "Repeat",
+          "description": "Extra frame repetitions (0-50)."
+        }
+      }
+    },
+    "send_sensor_state": {
+      "name": "Send virtual sensor state",
+      "description": "Sends wind/sun state from a declared virtual sensor address without consuming a rolling code. Use a dedicated address paired with the motor; real sensor compatibility and pairing require hardware validation.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity",
+          "description": "The wind or sun binary sensor of the declared virtual sensor."
+        },
+        "wind": {
+          "name": "Wind",
+          "description": "Wind alarm state to transmit."
+        },
+        "sun": {
+          "name": "Sun",
+          "description": "Sun alarm state to transmit."
         },
         "repeat": {
           "name": "Repeat",

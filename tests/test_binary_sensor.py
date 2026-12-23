@@ -27,6 +27,24 @@ def build_sensor(hass, kind=KIND_WIND):
     return sensor
 
 
+def build_sensor_pair(hass):
+    """Build two registered entities sharing one virtual sensor address."""
+    config = make_sensor_config()
+    entry = FakeConfigEntry(
+        data={"devices": [], "sensors": [config]},
+        runtime_data=make_runtime_data(),
+    )
+    hass.config_entries.entries.append(entry)
+    hass.data.setdefault("rts_gateway", {})
+    wind = SomfyRTSSensor(hass, entry, config, KIND_WIND)
+    sun = SomfyRTSSensor(hass, entry, config, KIND_SUN)
+    prepare_entity(wind, "binary_sensor.test_wind")
+    prepare_entity(sun, "binary_sensor.test_sun")
+    entry.runtime_data.sensors[(wind._address_int, KIND_WIND)] = wind
+    entry.runtime_data.sensors[(sun._address_int, KIND_SUN)] = sun
+    return entry, wind, sun
+
+
 def test_parse_sensor_state():
     assert parse_sensor_state(0x00) == (False, False)
     assert parse_sensor_state(0x01) == (True, False)  # bit 0 = wind
@@ -83,3 +101,24 @@ def test_update_from_rx(hass):
     assert wind.is_on is False
     assert sun.is_on is True
     assert sun.extra_state_attributes["last_rx_device"] == "esphome"
+
+
+def test_send_state_updates_pair_without_consuming_counter(
+    hass, fake_rf, fake_store
+):
+    _, wind, sun = build_sensor_pair(hass)
+
+    asyncio.run(wind.async_send_state(0x03, frame_repeats=2))
+
+    assert len(fake_rf.sent) == 1
+    sent = fake_rf.sent[0]
+    assert sent["address"] == wind._address_int
+    assert sent["command"] == "SENSOR"
+    assert sent["rolling_code"] == 0x03
+    assert sent["repeats"] == 2
+    assert fake_store._bank == {}  # explicit payload never draws a counter
+    assert wind.is_on is True
+    assert sun.is_on is True
+    assert wind.extra_state_attributes["last_tx_payload"] == 0x03
+    assert sun.extra_state_attributes["last_tx_payload"] == 0x03
+    assert wind.extra_state_attributes["last_rx_device"] is None

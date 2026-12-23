@@ -12,13 +12,19 @@ from conftest import make_runtime_data
 from fakes import (
     FakeConfigEntry,
     make_device,
+    make_sensor_config,
     persisted_entry_data,
     prepare_entity,
     restart_cover,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.rts_gateway import rf
+from custom_components.rts_gateway.binary_sensor import (
+    KIND_SUN,
+    KIND_WIND,
+    SomfyRTSSensor,
+)
 from custom_components.rts_gateway.const import (
     DOMAIN,
     PROG_MODE_REPEATS,
@@ -31,6 +37,7 @@ from custom_components.rts_gateway.const import (
     SERVICE_REMOVE_FROM_GROUP,
     SERVICE_SEND_COMMAND,
     SERVICE_SEND_PROG,
+    SERVICE_SEND_SENSOR_STATE,
     SERVICE_SEND_STEP_COMMAND,
     SERVICE_SET_MY_POSITION,
     SERVICE_SET_POSITION,
@@ -64,6 +71,24 @@ def setup_env(hass, linked=()):
         entities={entity.entity_id: entity}
     )
     return entry, entity
+
+
+def build_sensor_env(hass):
+    """Build a declared virtual sensor and its two registered entities."""
+    config = make_sensor_config(address="12000000")
+    entry = FakeConfigEntry(
+        data={"devices": [], "sensors": [config]},
+        runtime_data=make_runtime_data(),
+    )
+    hass.config_entries.entries.append(entry)
+    hass.data.setdefault(DOMAIN, {})["rolling_codes"] = RollingCodeStore(hass)
+    wind = SomfyRTSSensor(hass, entry, config, KIND_WIND)
+    sun = SomfyRTSSensor(hass, entry, config, KIND_SUN)
+    prepare_entity(wind, "binary_sensor.virtual_wind")
+    prepare_entity(sun, "binary_sensor.virtual_sun")
+    entry.runtime_data.sensors[(wind._address_int, KIND_WIND)] = wind
+    entry.runtime_data.sensors[(sun._address_int, KIND_SUN)] = sun
+    return entry, wind, sun
 
 
 def call(hass, service, data):
@@ -137,6 +162,61 @@ def test_unlink_remote_rejects_unknown_address(hass):
     with pytest.raises(ServiceValidationError) as err:
         call(hass, SERVICE_UNLINK_REMOTE, {"entity_id": "cover.volet", "remote_address": "03000003"})
     assert err.value.translation_key == "address_not_linked"
+
+
+def test_send_sensor_state_service(hass, fake_rf, fake_store):
+    asyncio.run(async_setup_services(hass))
+    _, wind, sun = build_sensor_env(hass)
+
+    call_service(hass, SERVICE_SEND_SENSOR_STATE, {
+        "entity_id": "binary_sensor.virtual_wind",
+        "wind": True,
+        "sun": False,
+        "repeat": 2,
+    })
+
+    assert len(fake_rf.sent) == 1
+    sent = fake_rf.sent[0]
+    assert sent["address"] == 12000000
+    assert sent["command"] == "SENSOR"
+    assert sent["rolling_code"] == 0x01
+    assert sent["repeats"] == 2
+    assert fake_store._bank == {}
+    assert wind.is_on is True
+    assert sun.is_on is False
+    assert wind.extra_state_attributes["last_tx_payload"] == 0x01
+    assert sun.extra_state_attributes["last_tx_payload"] == 0x01
+
+
+def test_send_sensor_state_rejects_unknown_entity(hass, fake_rf):
+    asyncio.run(async_setup_services(hass))
+    build_sensor_env(hass)
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_SEND_SENSOR_STATE, {
+            "entity_id": "binary_sensor.missing",
+            "wind": True,
+            "sun": False,
+        })
+    assert err.value.translation_key == "entity_not_found"
+    assert fake_rf.sent == []
+
+
+def test_link_remote_allows_declared_sensor_but_not_device_collision(hass):
+    asyncio.run(async_setup_services(hass))
+    entry, entity = setup_env(hass)
+    entry.data["sensors"] = [make_sensor_config(address="00500002")]
+
+    call_service(hass, SERVICE_LINK_REMOTE, {
+        "entity_id": "cover.volet", "remote_address": "00500002",
+    })
+    assert entry.data["devices"][0]["linked_remote_addresses"] == ["00500002"]
+    entity.async_update_linked_remotes.assert_called_once_with(["00500002"])
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_LINK_REMOTE, {
+            "entity_id": "cover.volet", "remote_address": "10000001",
+        })
+    assert err.value.translation_key == "address_in_use"
 
 
 def test_services_work_for_switch_and_light_entities(hass):
@@ -231,6 +311,24 @@ def test_set_my_position_simulated_sends_nothing(hass, fake_rf, no_timer):
     call_service(hass, SERVICE_SET_MY_POSITION, {
         "entity_id": "cover.test", "position": 35,
     })
+    assert fake_rf.sent == []
+
+
+def test_set_my_position_rejects_one_button_without_persisting(hass, fake_rf):
+    """A legacy favorite value must not be changed by a rejected service."""
+    asyncio.run(async_setup_services(hass))
+    entry, entity = build_real_cover(
+        hass, device_type="garage1", my_position=30
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_SET_MY_POSITION, {
+            "entity_id": "cover.test", "position": 35,
+        })
+
+    assert err.value.translation_key == "not_supported"
+    assert entity._my_position is None
+    assert entry.data["devices"][0]["my_position"] == 30
     assert fake_rf.sent == []
 
 
@@ -510,6 +608,29 @@ def test_prog_press_creates_missing_store(hass, fake_rf):
     assert fake_rf.sent[-1]["command"] == "PROG"
 
 
+@pytest.mark.parametrize("command", ["FLAG", "SUN_FLAG", "TOGGLE"])
+def test_send_command_explicit_56bit_mappings(hass, fake_rf, command):
+    asyncio.run(async_setup_services(hass))
+    build_real_cover(hass)
+
+    call_service(hass, SERVICE_SEND_COMMAND, {
+        "entity_id": "cover.test", "command": command, "repeat": 3,
+    })
+    assert fake_rf.sent[-1]["command"] == command
+
+
+def test_send_command_rejects_unvalidated_80bit_toggle(hass, fake_rf):
+    asyncio.run(async_setup_services(hass))
+    build_real_cover(hass, protocol="rts_80bit")
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_SEND_COMMAND, {
+            "entity_id": "cover.test", "command": "TOGGLE", "repeat": 3,
+        })
+    assert err.value.translation_key == "command_failed"
+    assert fake_rf.sent == []
+
+
 def test_send_command_step_requires_80bit(hass, fake_rf):
     """Commande STEP sur un appareil 56 bits : erreur requires_80bit."""
     import pytest
@@ -598,6 +719,38 @@ def build_group_env(hass, members_config=()):
     for entity_id, overrides in members_config:
         members.append(build_cover(hass, entity_id, **overrides)[1])
     return group, members
+
+
+def build_same_entry_group_env(hass):
+    """Un groupe et deux membres dans la meme config entry."""
+    devices = [
+        make_device(name="Groupe", address="1500000", is_group=True),
+        make_device(name="Volet 1", address="10000001"),
+        make_device(name="Volet 2", address="10000002"),
+    ]
+    entry = FakeConfigEntry(
+        data={
+            "devices": devices,
+            "sensors": [],
+            "transmitter_id": "radio_frequency.test_radio",
+            "enable_rx": True,
+        },
+        runtime_data=make_runtime_data(),
+    )
+    hass.config_entries.entries.append(entry)
+    hass.data.setdefault(DOMAIN, {})["rolling_codes"] = RollingCodeStore(hass)
+
+    group = SomfyRTSCover(hass, entry, devices[0])
+    prepare_entity(group, "cover.groupe")
+    entry.runtime_data.entities["cover.groupe"] = group
+    members = []
+    for index, device in enumerate(devices[1:], start=1):
+        entity_id = f"cover.v{index}"
+        member = SomfyRTSCover(hass, entry, device)
+        prepare_entity(member, entity_id)
+        entry.runtime_data.entities[entity_id] = member
+        members.append(member)
+    return entry, group, members
 
 
 def test_add_to_group_pairs_cover(hass, fake_rf, no_timer, monkeypatch):
@@ -695,7 +848,7 @@ def test_add_to_group_accepts_single_entity_id(hass, fake_rf, no_timer, monkeypa
 
 
 def test_add_to_group_handles_several_members(hass, fake_rf, no_timer, monkeypatch):
-    """Plusieurs volets : chaque moteur a sa sequence PROG."""
+    """Chaque moteur recoit sa sequence PROG, sans doublon d'entity ID."""
     from custom_components.rts_gateway import services
 
     monkeypatch.setattr(services, "PROG_MODE_JOG_S", 0)
@@ -710,7 +863,8 @@ def test_add_to_group_handles_several_members(hass, fake_rf, no_timer, monkeypat
     )
 
     call_service(hass, SERVICE_ADD_TO_GROUP, {
-        "entity_id": ["cover.v1", "cover.v2"], "group": "cover.groupe",
+        "entity_id": ["cover.v1", "cover.v1", "cover.v2"],
+        "group": "cover.groupe",
     })
 
     addresses = [(f["address"], f["repeats"]) for f in fake_rf.sent]
@@ -721,6 +875,173 @@ def test_add_to_group_handles_several_members(hass, fake_rf, no_timer, monkeypat
     assert group.extra_state_attributes["members"] == ["cover.v1", "cover.v2"]
     for member in members:
         assert member._group_addresses == ["1500000"]
+
+
+def test_group_same_entry_persists_all_members(hass, fake_rf, no_timer, monkeypatch):
+    """Deux membres de la meme entree survivent tous a la persistance."""
+    from custom_components.rts_gateway import services
+
+    monkeypatch.setattr(services, "PROG_MODE_JOG_S", 0)
+    monkeypatch.setattr(services, "PROG_PAIR_SETTLE_S", 0)
+    asyncio.run(async_setup_services(hass))
+    entry, group, members = build_same_entry_group_env(hass)
+    member_ids = ["cover.v1", "cover.v2"]
+
+    original = copy.deepcopy(entry.data)
+    call_service(hass, SERVICE_ADD_TO_GROUP, {
+        "entity_id": member_ids, "group": "cover.groupe",
+    })
+    disk = persisted_entry_data(hass, entry, original)
+    by_address = {str(d["address"]): d for d in disk["devices"]}
+    assert by_address["10000001"]["group_addresses"] == ["1500000"]
+    assert by_address["10000002"]["group_addresses"] == ["1500000"]
+    assert [m._group_addresses for m in members] == [["1500000"], ["1500000"]]
+    assert group.extra_state_attributes["members"] == member_ids
+    snapshots = [
+        [d.get("group_addresses", []) for d in kwargs["data"]["devices"]]
+        for _, kwargs in hass.config_entries.updated
+    ]
+    assert snapshots == [
+        [[], ["1500000"], []],
+        [[], ["1500000"], ["1500000"]],
+    ]
+
+    original = copy.deepcopy(entry.data)
+    call_service(hass, SERVICE_REMOVE_FROM_GROUP, {
+        "entity_id": member_ids, "group": "cover.groupe",
+    })
+    disk = persisted_entry_data(hass, entry, original)
+    by_address = {str(d["address"]): d for d in disk["devices"]}
+    assert by_address["10000001"]["group_addresses"] == []
+    assert by_address["10000002"]["group_addresses"] == []
+    assert [m._group_addresses for m in members] == [[], []]
+    assert group.extra_state_attributes["members"] == []
+    assert len(hass.config_entries.updated) == 4
+
+
+def test_add_to_group_rejects_non_cover_before_transmission(hass, fake_rf, no_timer):
+    """Un switch ne recoit aucun PROG destinue aux groupes de covers."""
+    from test_switch import build_switch
+
+    asyncio.run(async_setup_services(hass))
+    build_group_env(hass)
+    switch = build_switch(hass, address="10000002")
+    hass.config_entries.entries.append(switch._entry)
+    switch._entry.runtime_data.entities["switch.test"] = switch
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_ADD_TO_GROUP, {
+            "entity_id": ["switch.test"], "group": "cover.groupe",
+        })
+
+    assert err.value.translation_key == "not_supported"
+    assert fake_rf.sent == []
+    assert switch._entry.data["devices"][0].get("group_addresses", []) == []
+
+
+def test_add_to_group_rejects_transmitter_mismatch(hass, fake_rf, no_timer):
+    """Le PROG du groupe doit partir par le transmetteur des membres."""
+    asyncio.run(async_setup_services(hass))
+    build_group_env(
+        hass,
+        [(
+            "cover.volet",
+            {
+                "address": "10000001",
+                "transmitter_id": "radio_frequency.other_radio",
+            },
+        )],
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_ADD_TO_GROUP, {
+            "entity_id": ["cover.volet"], "group": "cover.groupe",
+        })
+
+    assert err.value.translation_key == "group_transmitter_mismatch"
+    assert fake_rf.sent == []
+
+
+def test_group_pairing_failure_preserves_completed_members(
+    hass, fake_rf, no_timer, monkeypatch
+):
+    """Un echec ulterieur conserve et signale les succes deja persistes."""
+    from custom_components.rts_gateway import services
+
+    monkeypatch.setattr(services, "PROG_MODE_JOG_S", 0)
+    monkeypatch.setattr(services, "PROG_PAIR_SETTLE_S", 0)
+    asyncio.run(async_setup_services(hass))
+    entry, group, members = build_same_entry_group_env(hass)
+    original = copy.deepcopy(entry.data)
+    original_send = fake_rf.async_send_command
+
+    async def fail_second(hass, transmitter_id, address, *args, **kwargs):
+        if address == 10000002:
+            raise HomeAssistantError("boom")
+        await original_send(hass, transmitter_id, address, *args, **kwargs)
+
+    monkeypatch.setattr(rf, "async_send_command", fail_second)
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_ADD_TO_GROUP, {
+            "entity_id": ["cover.v1", "cover.v2"],
+            "group": "cover.groupe",
+        })
+
+    assert err.value.translation_key == "group_pairing_failed"
+    assert err.value.translation_placeholders["completed"] == "1"
+    assert err.value.translation_placeholders["entity_id"] == "cover.v2"
+    assert [f["address"] for f in fake_rf.sent] == [10000001, 1500000]
+    assert members[0]._group_addresses == ["1500000"]
+    assert members[1]._group_addresses == []
+    assert group.extra_state_attributes["members"] == ["cover.v1"]
+    disk = persisted_entry_data(hass, entry, original)
+    by_address = {str(d["address"]): d for d in disk["devices"]}
+    assert by_address["10000001"]["group_addresses"] == ["1500000"]
+    assert by_address["10000002"].get("group_addresses", []) == []
+
+
+def test_group_membership_calls_are_serialized(hass, fake_rf, no_timer, monkeypatch):
+    """Deux transactions concurrentes n'entrelacent pas leurs PROG."""
+    from custom_components.rts_gateway import services
+
+    monkeypatch.setattr(services, "PROG_MODE_JOG_S", 0)
+    monkeypatch.setattr(services, "PROG_PAIR_SETTLE_S", 0)
+    asyncio.run(async_setup_services(hass))
+    build_cover(hass, "cover.group_a", address="1500000", is_group=True)
+    build_cover(hass, "cover.group_b", address="1500001", is_group=True)
+    _, member_a = build_cover(hass, "cover.v1", address="10000001")
+    _, member_b = build_cover(hass, "cover.v2", address="10000002")
+    original_send = services._async_send_prog_press
+    active = 0
+    max_active = 0
+
+    async def tracked_send(hass, entity, frame_repeats):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        try:
+            await asyncio.sleep(0)
+            await original_send(hass, entity, frame_repeats)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(services, "_async_send_prog_press", tracked_send)
+
+    async def scenario():
+        handler = hass.services.registered[(DOMAIN, SERVICE_ADD_TO_GROUP)][0]
+        await asyncio.gather(
+            handler(SimpleNamespace(data={
+                "entity_id": ["cover.v1"], "group": "cover.group_a",
+            })),
+            handler(SimpleNamespace(data={
+                "entity_id": ["cover.v2"], "group": "cover.group_b",
+            })),
+        )
+
+    asyncio.run(scenario())
+    assert max_active == 1
+    assert member_a._group_addresses == ["1500000"]
+    assert member_b._group_addresses == ["1500001"]
 
 
 def test_add_to_group_rejects_not_a_group(hass, fake_rf, no_timer):
@@ -749,6 +1070,34 @@ def test_add_to_group_rejects_group_in_itself(hass, fake_rf, no_timer):
             "entity_id": ["cover.groupe"], "group": "cover.groupe",
         })
     assert err.value.translation_key == "group_in_itself"
+    assert fake_rf.sent == []
+
+
+def test_add_to_group_rejects_indirect_cycle(hass, fake_rf, no_timer):
+    """Un cycle indirect est refuse avant le moindre PROG radio."""
+    asyncio.run(async_setup_services(hass))
+    build_cover(hass, "cover.group_a", address="1500000", is_group=True)
+    build_cover(
+        hass,
+        "cover.group_b",
+        address="1500001",
+        is_group=True,
+        group_addresses=["1500000"],
+    )
+    build_cover(
+        hass,
+        "cover.group_c",
+        address="1500002",
+        is_group=True,
+        group_addresses=["1500001"],
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_ADD_TO_GROUP, {
+            "entity_id": ["cover.group_a"], "group": "cover.group_c",
+        })
+
+    assert err.value.translation_key == "group_cycle"
     assert fake_rf.sent == []
 
 
@@ -783,6 +1132,20 @@ def test_remove_from_group_rejects_not_member(hass, fake_rf, no_timer):
     assert err.value.translation_key == "not_in_group"
     assert fake_rf.sent == []
     assert member._group_addresses == []
+
+
+def test_group_rejects_one_button_member_before_rf(hass, fake_rf, no_timer):
+    asyncio.run(async_setup_services(hass))
+    build_group_env(
+        hass, [("cover.volet", {"device_type": "garage1"})]
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        call_service(hass, SERVICE_ADD_TO_GROUP, {
+            "entity_id": ["cover.volet"], "group": "cover.groupe",
+        })
+    assert err.value.translation_key == "not_supported"
+    assert fake_rf.sent == []
 
 
 def test_group_membership_validated_before_any_transmission(
