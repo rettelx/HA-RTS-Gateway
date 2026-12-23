@@ -172,8 +172,12 @@ own test setup: `esphome.yaml` + `esphome_boards/`.
 
 Hardware:
 
-- 1 × ESP32-S3-Zero (Waveshare) — the only board tested with this
-  project. Similar boards should work; contributions welcome!
+- 1 × ESP32 board — two packages ship in `esphome_boards/`, both
+  tested on real hardware:
+  - **ESP32-S3-Zero (Waveshare)**;
+  - **Seeed Studio XIAO ESP32-C6**.
+
+  Other boards should work too; contributions welcome!
 - 1 × CC1101 module.
 - 1 × 433 MHz antenna.
 
@@ -195,26 +199,29 @@ substitutions:
 
 #### Board packages
 
-One board package ships today: `esphome_boards/esp32-s3-zero.yaml`
-(ESP32-S3-Zero, Waveshare). Its wiring:
+Two board packages ship today:
 
-| CC1101 | SCK | MISO | MOSI | CSN | GDO0 (TX) | GDO2 (RX) |
-|---|---|---|---|---|---|---|
-| ESP32-S3-Zero | IO4 | IO5 | IO6 | IO7 | IO8 | IO1 |
+| Package | Board | SCK | MISO | MOSI | CSN | GDO0 (TX) | GDO2 (RX) | Comments |
+|---|---|---|---|---|---|---|---|---|
+| `esp32-s3-zero.yaml` | ESP32-S3-Zero (Waveshare) | GPIO4 | GPIO5 | GPIO6 | GPIO7 | GPIO8 | GPIO1 | — |
+| `xiao-esp32-c6.yaml` | Seeed Studio XIAO ESP32-C6 | GPIO19 | GPIO18 | GPIO20 | GPIO21 | GPIO17 | GPIO16 | See the comments in the YAML file |
 
-Other ESP32 boards should work but are **untested**. The configuration
-is modular: each board is a small ESPHome package in `esphome_boards/`
-(board, framework, pin map) pulled in by the single `board_package`
-line. The rest of `esphome.yaml` is board-agnostic.
+Both packages are **tested on real hardware**.
+
+Other ESP32 boards should work but are **untested**. The configuration is modular: each
+board is a small ESPHome package in `esphome_boards/` (board,
+framework, pin map) pulled in by the single `board_package` line. The
+rest of `esphome.yaml` is board-agnostic.
 
 To adapt another board:
 
 1. Copy `esphome_boards/esp32-s3-zero.yaml` to
    `esphome_boards/my-board.yaml`.
 2. Adjust the `esp32:` block: `board:` (your board's ESPHome id, e.g.
-   `esp32dev`, `esp32-c3-devkitm-1`), `variant:` (`esp32`/`esp32s2`/
-   `esp32s3`/`esp32c3`), `flash_size:` (4MB is the safe default),
-   `framework:` (leave Arduino unless your board requires ESP-IDF).
+   `esp32dev`, `esp32-c3-devkitm-1`, `seeed_xiao_esp32c6`), `variant:`
+   (`esp32`/`esp32s2`/`esp32s3`/`esp32c3`/`esp32c6`), `flash_size:`
+   (4MB is the safe default), `framework:` (leave Arduino unless your
+   board requires ESP-IDF).
 3. Remap the pins in the same file: 4 SPI pins, one **output** for
    GDO0 (TX), one **input** for GDO2 (RX).
 4. Point `esphome.yaml` at your package:
@@ -621,7 +628,7 @@ GitHub Actions:
 - `release.yml` — builds and uploads `rts_gateway.zip` when a GitHub
   release is published.
 
-### Architecture (shown with the example ESPHome firmware)
+### Architecture (example firmware, ESP32-S3-Zero pin map)
 
 ```
 Home Assistant (rts_gateway integration)
@@ -630,8 +637,8 @@ Home Assistant (rts_gateway integration)
 radio_frequency transmitter entity "Radio 433.42 MHz" (ir_rf_proxy)
    |  native ESPHome API
    v
-ESP32: remote_transmitter -> GDO0 (IO8) -> CC1101 (TX)  ==>  433.42 MHz OOK
-ESP32: CC1101 (RX) -> GDO2 (IO1) -> remote_receiver -> ir_rf_proxy
+ESP32: remote_transmitter -> GDO0 (GPIO8) -> CC1101 (TX)  ==>  433.42 MHz OOK
+ESP32: CC1101 (RX) -> GDO2 (GPIO1) -> remote_receiver -> ir_rf_proxy
    -> radio_frequency receiver entity "Radio 433.42 MHz RX" (HA 2026.12+)
    -> raw timings -> rts_gateway decodes in Python (protocols/rts.py)
    -> cover updates + rts_gateway_frame event
