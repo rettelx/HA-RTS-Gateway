@@ -30,7 +30,15 @@ from .const import (
     SomfyCommand,
     SomfyProtocol,
 )
-from .protocols import build_80bit_command, build_command
+from .protocols import (
+    build_80bit_command,
+    build_command,
+    validate_address,
+    validate_command,
+    validate_frame_repeats,
+    validate_rolling_code,
+    validate_step_size,
+)
 from .rolling_code import RollingCodeStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,6 +89,23 @@ def subscribe_receiver(
     return async_subscribe_receiver(hass, receiver_id, signal_callback)
 
 
+def _validate_inputs(
+    address: object,
+    command: object,
+    rolling_code: object | None,
+    protocol: object,
+    frame_repeats: object,
+    step_size: object,
+) -> None:
+    """Validate all TX inputs before consuming a rolling counter."""
+    validate_address(address)
+    validate_command(command, protocol)
+    validate_frame_repeats(frame_repeats)
+    validate_step_size(step_size)
+    if rolling_code is not None:
+        validate_rolling_code(rolling_code)
+
+
 def _build_command(
     address: int,
     command: SomfyCommand,
@@ -90,6 +115,9 @@ def _build_command(
     step_size: int,
 ) -> RadioFrequencyCommand:
     """Build the radio command object of a press."""
+    _validate_inputs(
+        address, command, rolling_code, protocol, frame_repeats, step_size
+    )
     if command in (SomfyCommand.STEP_UP, SomfyCommand.STEP_DOWN):
         if protocol != SomfyProtocol.RTS_80BIT:
             raise ValueError(
@@ -185,6 +213,9 @@ async def async_send_command(
     lower code aired after a higher one would be dropped by the motor's
     anti-replay window). Returns the rolling code used.
     """
+    _validate_inputs(
+        address, command, rolling_code, protocol, frame_repeats, step_size
+    )
     tx_state = hass.data.setdefault(DOMAIN, {}).setdefault("tx_air", {})
     lock_key = f"lock:{transmitter_id}"
     lock = tx_state.get(lock_key)

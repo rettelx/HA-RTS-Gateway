@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from conftest import make_runtime_data
 from fakes import FakeConfigEntry
 from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
@@ -106,6 +107,19 @@ def test_setup_and_cleanup_subscribes_receivers(hass, fake_rf):
 
     assert not fake_rf.subscriptions.get("radio_frequency.test_radio_rx")
 
+    # Deferred state/sync events must not resurrect a cleaned-up handler.
+    handler._handle_receiver_state_change(
+        SimpleNamespace(
+            data={
+                "entity_id": "radio_frequency.test_radio_rx",
+                "old_state": None,
+                "new_state": SimpleNamespace(state="ready"),
+            }
+        )
+    )
+    handler._sync_subscriptions()
+    assert not fake_rf.subscriptions.get("radio_frequency.test_radio_rx")
+
 
 def test_receiver_appearing_later_gets_subscribed(hass, fake_rf):
     """Regression: a gateway connecting after HA must not be missed."""
@@ -150,6 +164,118 @@ def test_receiver_recreated_by_reload_gets_resubscribed(hass, fake_rf, no_rx_tra
     )
     assert "radio_frequency.test_radio_rx" in fake_rf.subscriptions
     assert len(fake_rf.subscriptions["radio_frequency.test_radio_rx"]) == 1
+
+
+def test_receiver_timestamp_change_keeps_subscription(hass, fake_rf, no_rx_trackers):
+    """Un simple changement d'horodatage ne recharge pas l'abonnement."""
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    receiver_id = "radio_frequency.test_radio_rx"
+    original = fake_rf.subscriptions[receiver_id][0]
+    _, action = no_rx_trackers.state_tracks[-1]
+
+    action(
+        SimpleNamespace(
+            data={
+                "entity_id": receiver_id,
+                "old_state": SimpleNamespace(state="2026-12-03T00:00:00+00:00"),
+                "new_state": SimpleNamespace(state="2026-12-03T00:00:01+00:00"),
+            }
+        )
+    )
+
+    assert fake_rf.subscriptions[receiver_id] == [original]
+
+
+def test_receiver_readd_after_removal_resubscribes_immediately(
+    hass, fake_rf, no_rx_trackers
+):
+    """Une recreation avec le meme ID reste observable apres un removal."""
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    receiver_id = "radio_frequency.test_radio_rx"
+    _, action = no_rx_trackers.state_tracks[-1]
+
+    action(
+        SimpleNamespace(
+            data={
+                "entity_id": receiver_id,
+                "old_state": SimpleNamespace(state="ready"),
+                "new_state": None,
+            }
+        )
+    )
+    active = [
+        tracker
+        for tracker in no_rx_trackers.state_tracker_records
+        if tracker["active"] and receiver_id in tracker["entity_ids"]
+    ]
+    assert len(active) == 1
+
+    # L'ancien objet est detruit, puis le meme entity_id est recree.
+    fake_rf.subscriptions.clear()
+    action(
+        SimpleNamespace(
+            data={
+                "entity_id": receiver_id,
+                "old_state": None,
+                "new_state": SimpleNamespace(state="ready"),
+            }
+        )
+    )
+
+    assert len(fake_rf.subscriptions[receiver_id]) == 1
+    active = [
+        tracker
+        for tracker in no_rx_trackers.state_tracker_records
+        if tracker["active"] and receiver_id in tracker["entity_ids"]
+    ]
+    assert len(active) == 1
+
+
+@pytest.mark.parametrize("unavailable_state", ["unavailable", "unknown"])
+def test_receiver_returning_available_gets_resubscribed(
+    hass, fake_rf, no_rx_trackers, unavailable_state
+):
+    """Le retour a un etat valide réabonne le receiver une seule fois."""
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    receiver_id = "radio_frequency.test_radio_rx"
+    original = fake_rf.subscriptions[receiver_id][0]
+    _, action = no_rx_trackers.state_tracks[-1]
+
+    action(
+        SimpleNamespace(
+            data={
+                "entity_id": receiver_id,
+                "old_state": SimpleNamespace(state=unavailable_state),
+                "new_state": SimpleNamespace(state="ready"),
+            }
+        )
+    )
+
+    assert len(fake_rf.subscriptions[receiver_id]) == 1
+    assert fake_rf.subscriptions[receiver_id][0] is not original
+
+
+def test_registry_events_from_other_domains_are_ignored(hass, fake_rf):
+    """Un changement de registre light/* ne touche pas aux receivers."""
+    fake_rf.receivers = []
+    handler = SomfyRTSRxHandler(hass)
+    handler.async_setup()
+    fake_rf.receivers = ["radio_frequency.late_rx"]
+
+    handler._handle_registry_updated(
+        SimpleNamespace(data={"entity_id": "light.other", "action": "update"})
+    )
+    assert fake_rf.subscriptions == {}
+
+    handler._handle_registry_updated(
+        SimpleNamespace(
+            data={"entity_id": "radio_frequency.late_rx", "action": "create"}
+        )
+    )
+    assert "radio_frequency.late_rx" in fake_rf.subscriptions
 
 
 def test_resync_interval_fires(hass, fake_rf, no_rx_trackers):
@@ -206,6 +332,23 @@ def test_loopback_of_own_transmissions_is_ignored(hass):
     entity.async_update_from_rx.assert_called_once()
 
 
+def test_sensor_loopback_is_not_applied_twice(hass):
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
+    sensor = make_sensor(address_int=3000)
+    handler = make_handler(hass, sensors=[sensor])
+    recent_tx = hass.data[DOMAIN].setdefault("recent_tx", {})
+    recent_tx[(3000, 0x03)] = time.monotonic() + TX_LOOPBACK_MARGIN_S
+
+    fire(handler, address=3000, command=14, rolling_code=0x03)
+
+    sensor.async_update_from_rx.assert_not_called()
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 1
+    assert events[0]["data"]["source"] == "gateway"
+    assert events[0]["data"]["command"] == "SENSOR"
+
+
 def test_duplicates_are_forwarded_with_their_count(hass):
     """Les repetitions servent a la detection d'appui long : l'evenement
     n'est emis qu'une fois mais les entites voient chaque trame."""
@@ -221,6 +364,101 @@ def test_duplicates_are_forwarded_with_their_count(hass):
     fire(handler, address=1000, command=2, rolling_code=6)
     assert entity.async_update_from_rx.call_args_list[-1] == ((
         SomfyCommand.UP, 6, "gw", 0, 1),)
+
+
+def test_distinct_commands_with_same_code_are_separate_presses(hass):
+    """A rolling code does not make UP and DOWN the same logical press."""
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+
+    fire(handler, address=1000, command=2, rolling_code=5)
+    fire(handler, address=1000, command=4, rolling_code=5)
+
+    assert [call.args for call in entity.async_update_from_rx.call_args_list] == [
+        (SomfyCommand.UP, 5, "gw", 0, 1),
+        (SomfyCommand.DOWN, 5, "gw", 0, 1),
+    ]
+    assert handler._press_counts[(1000, 5, SomfyCommand.UP)] == 1
+    assert handler._press_counts[(1000, 5, SomfyCommand.DOWN)] == 1
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 2
+
+
+def test_raw_synonyms_share_one_logical_press(hass):
+    """UP and MY+UP are one press, with repeats still counted."""
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+
+    fire(handler, address=1000, command=2, rolling_code=5, device="gw_a")
+    fire(handler, address=1000, command=3, rolling_code=5, device="gw_a")
+    fire(handler, address=1000, command=2, rolling_code=5, device="gw_a")
+
+    calls = entity.async_update_from_rx.call_args_list
+    assert [call.args[0] for call in calls] == [SomfyCommand.UP] * 3
+    assert [call.args[4] for call in calls] == [1, 2, 3]
+    assert handler._press_counts[(1000, 5, SomfyCommand.UP)] == 3
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 1
+
+
+def test_my_and_stop_remain_distinct_logical_commands(hass):
+    """Only decoder synonyms share a key; MY and STOP keep their semantics."""
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+
+    fire(handler, address=1000, command=1, rolling_code=5)
+    fire(handler, address=1000, command=6, rolling_code=5)
+
+    assert [call.args for call in entity.async_update_from_rx.call_args_list] == [
+        (SomfyCommand.MY, 5, "gw", 0, 1),
+        (SomfyCommand.STOP, 5, "gw", 0, 1),
+    ]
+
+
+def test_multi_receiver_repeats_use_the_logical_maximum(hass):
+    """Les copies simultanées ne gonflent pas le compteur de presse."""
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+    for index, receiver in enumerate(("gw_a", "gw_b", "gw_a", "gw_b", "gw_a", "gw_b")):
+        fire(
+            handler,
+            address=1000,
+            # Alternate raw UP and MY+UP synonyms: they must still share
+            # the same logical maximum across receivers.
+            command=2 if index % 2 == 0 else 3,
+            rolling_code=5,
+            device=receiver,
+        )
+
+    calls = entity.async_update_from_rx.call_args_list
+    assert [call.args[4] for call in calls] == [1, 2, 3]
+    assert [call.args[2] for call in calls] == ["gw_a", "gw_a", "gw_a"]
+    assert handler._press_counts[(1000, 5, SomfyCommand.UP)] == 3
+    assert handler._receiver_press_counts[(1000, 5, SomfyCommand.UP, "gw_a")] == 3
+    assert handler._receiver_press_counts[(1000, 5, SomfyCommand.UP, "gw_b")] == 3
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 1
+
+
+def test_frame_heard_by_two_receivers_toggles_once(hass):
+    """Une copie pure d'un second receiver ne cause pas un second toggle."""
+    from test_switch import build_switch
+
+    entity = build_switch(hass, toggle_command="UP")
+    entity.async_update_from_rx = MagicMock(wraps=entity.async_update_from_rx)
+    handler = make_handler(hass, entities=[entity])
+
+    fire(handler, address=12345678, command=2, rolling_code=5, device="gw_a")
+    fire(handler, address=12345678, command=2, rolling_code=5, device="gw_b")
+
+    assert entity.async_update_from_rx.call_count == 1
+    assert entity.is_on is True
 
 
 def test_repeated_frames_produce_one_logical_action(hass):
@@ -269,13 +507,22 @@ def test_sensor_frames_update_covers_and_binary_sensors(hass):
     cover.async_update_from_rx.assert_not_called()
 
 
-def test_unmapped_command_is_forwarded_as_none(hass):
+def test_unmapped_command_fires_event_but_is_not_forwarded(hass):
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
-    # 0xF is not mapped (RTW/RTV frames): the entity still learns about
-    # the press, with command None.
+    # 0xF is not mapped (RTW/RTV frames): preserve the raw event, but never
+    # pass None into entity logic. Repeats remain deduplicated.
     fire(handler, address=1000, command=15, rolling_code=5)
-    entity.async_update_from_rx.assert_called_once_with(None, 5, "gw", 0, 1)
+    fire(handler, address=1000, command=15, rolling_code=5)
+
+    entity.async_update_from_rx.assert_not_called()
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert len(events) == 1
+    assert events[0]["data"]["command"] is None
+    assert events[0]["data"]["command_code"] == 15
+    assert events[0]["data"]["enc_key"] == 0xA7
 
 
 def test_step_is_forwarded(hass):
@@ -446,13 +693,18 @@ def test_duplicate_maps_are_pruned(hass):
     # Injecte 260 touches perimes (hors TTL) directement.
     stale = time.monotonic() - 100
     for code in range(260):
-        handler._last_frames[(1000 + code, 5)] = stale
-    handler._press_counts[(1000, 5)] = 42
+        handler._last_frames[(1000 + code, 5, SomfyCommand.UP)] = stale
+    handler._press_counts[(1000, 5, SomfyCommand.UP)] = 42
+    stale_receiver_key = (1000, 5, SomfyCommand.UP, "stale_receiver")
+    handler._receiver_last_frames[stale_receiver_key] = stale
+    handler._receiver_press_counts[stale_receiver_key] = 42
 
     # Une nouvelle trame declenche l'elagage.
     fire(handler, address=1000, command=2, rolling_code=7)
     assert len(handler._last_frames) <= 2
-    assert (1000, 5) not in handler._press_counts
+    assert (1000, 5, SomfyCommand.UP) not in handler._press_counts
+    assert stale_receiver_key not in handler._receiver_last_frames
+    assert stale_receiver_key not in handler._receiver_press_counts
     entity.async_update_from_rx.assert_called()
 
 

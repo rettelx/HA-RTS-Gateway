@@ -35,7 +35,7 @@ from custom_components.rts_gateway.rx_handler import SomfyRTSRxHandler
 # Button 0x1 is the physical MY/STOP button: keep STOP (not MY) so the
 # stop-frame filter below matches; this scenario only sends STOP.
 _BUTTON_TO_COMMAND = {
-    b.value: cmd
+    b: cmd
     for cmd, b in COMMAND_TO_BUTTON.items()
     if cmd is not SomfyCommand.MY
 }
