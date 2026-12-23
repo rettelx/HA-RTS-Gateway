@@ -48,8 +48,10 @@ def is_address_valid(address: str, group: bool = False) -> bool:
     )
 
 
-def get_used_addresses(hass: HomeAssistant) -> set[int]:
-    """Return all addresses used by existing config entries."""
+def get_used_addresses(
+    hass: HomeAssistant, *, include_sensors: bool = True
+) -> set[int]:
+    """Return addresses used by devices and, optionally, declared sensors."""
     used: set[int] = set()
     for entry in hass.config_entries.async_entries(DOMAIN):
         for device in entry.data.get("devices", []):
@@ -57,19 +59,24 @@ def get_used_addresses(hass: HomeAssistant) -> set[int]:
                 used.add(int(device["address"]))
             except (KeyError, TypeError, ValueError):
                 continue
-        for sensor in entry.data.get("sensors", []):
-            try:
-                used.add(int(sensor["address"]))
-            except (KeyError, TypeError, ValueError):
-                continue
+        if include_sensors:
+            for sensor in entry.data.get("sensors", []):
+                try:
+                    used.add(int(sensor["address"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
     return used
 
 
-def is_address_used(hass: HomeAssistant, address: str) -> bool:
-    """Return whether an address is already used by a device."""
+def is_address_used(
+    hass: HomeAssistant, address: str, *, include_sensors: bool = True
+) -> bool:
+    """Return whether an address is already used by a device or sensor."""
     try:
-        return int(address) in get_used_addresses(hass)
-    except ValueError:
+        return int(address) in get_used_addresses(
+            hass, include_sensors=include_sensors
+        )
+    except (TypeError, ValueError):
         return True
 
 

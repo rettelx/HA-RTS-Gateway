@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 from homeassistant.helpers.selector import SelectOptionDict
 
-from . import address_manager, rf
+from . import address_manager, request_entry_reload, rf
 from .const import (
     CONF_ADDRESS,
     CONF_BRIGHTNESS_STEP_PERCENT,
@@ -58,10 +58,12 @@ from .const import (
     DEFAULT_TILT_TIME_MS,
     DOMAIN,
     FLIP_COMMAND_EXCLUDED_DEVICE_TYPES,
+    ONE_BUTTON_DEVICE_TYPES,
     PROG_MODE_REPEATS,
     STOP_METHOD_MY,
     STOP_METHOD_PULSE,
     TILT_DEVICE_TYPES,
+    TOGGLE_COMMAND_DEVICE_TYPES,
     SomfyCommand,
     SomfyDeviceType,
     SomfyProtocol,
@@ -136,6 +138,7 @@ def step_add_group_schema(hass: HomeAssistant) -> vol.Schema:
                         )
                         for device_type in SomfyDeviceType
                         if device_type in COVER_DEVICE_TYPES
+                        and device_type not in ONE_BUTTON_DEVICE_TYPES
                     ],
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
@@ -160,47 +163,49 @@ def _device_option_fields(
                     CONF_INVERT, default=bool(device.get(CONF_INVERT, False))
                 )
             ] = bool
-        fields[
-            vol.Optional(
-                CONF_MY_POSITION,
-                default=device.get(CONF_MY_POSITION, 50),
+        if device_type not in ONE_BUTTON_DEVICE_TYPES:
+            fields[
+                vol.Optional(
+                    CONF_MY_POSITION,
+                    default=device.get(CONF_MY_POSITION, 50),
+                )
+            ] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="%")
             )
-        ] = selector.NumberSelector(
-            selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="%")
-        )
         fields[
             vol.Optional(
                 CONF_INVERT_POSITION,
                 default=bool(device.get(CONF_INVERT_POSITION, False)),
             )
         ] = bool
-        fields[
-            vol.Optional(
-                CONF_SIMULATE_MY,
-                default=bool(device.get(CONF_SIMULATE_MY, True)),
+        if device_type not in ONE_BUTTON_DEVICE_TYPES:
+            fields[
+                vol.Optional(
+                    CONF_SIMULATE_MY,
+                    default=bool(device.get(CONF_SIMULATE_MY, True)),
+                )
+            ] = bool
+            fields[
+                vol.Optional(
+                    CONF_STOP_METHOD,
+                    default=str(device.get(CONF_STOP_METHOD, STOP_METHOD_MY)),
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(
+                            value=STOP_METHOD_MY,
+                            label=stop_method_label(hass, STOP_METHOD_MY),
+                        ),
+                        SelectOptionDict(
+                            value=STOP_METHOD_PULSE,
+                            label=stop_method_label(hass, STOP_METHOD_PULSE),
+                        ),
+                    ],
+                    mode=selector.SelectSelectorMode.LIST,
+                )
             )
-        ] = bool
-        fields[
-            vol.Optional(
-                CONF_STOP_METHOD,
-                default=str(device.get(CONF_STOP_METHOD, STOP_METHOD_MY)),
-            )
-        ] = selector.SelectSelector(
-            selector.SelectSelectorConfig(
-                options=[
-                    SelectOptionDict(
-                        value=STOP_METHOD_MY,
-                        label=stop_method_label(hass, STOP_METHOD_MY),
-                    ),
-                    SelectOptionDict(
-                        value=STOP_METHOD_PULSE,
-                        label=stop_method_label(hass, STOP_METHOD_PULSE),
-                    ),
-                ],
-                mode=selector.SelectSelectorMode.LIST,
-            )
-        )
-    if device_type in (SomfyDeviceType.SOCKET, SomfyDeviceType.LIGHT):
+    if device_type in TOGGLE_COMMAND_DEVICE_TYPES:
         fields[
             vol.Optional(
                 CONF_TOGGLE_COMMAND,
@@ -415,7 +420,11 @@ def group_member_options(
             # backwards: the member is not selectable here (the
             # add/remove services reject it with invert_mismatch).
             continue
-        if SomfyDeviceType(str(d.get(CONF_DEVICE_TYPE))) not in COVER_DEVICE_TYPES:
+        device_type = SomfyDeviceType(str(d.get(CONF_DEVICE_TYPE)))
+        if device_type not in COVER_DEVICE_TYPES:
+            continue
+        if device_type in ONE_BUTTON_DEVICE_TYPES:
+            # A group cannot infer each one-button motor's cycle state.
             continue
         options.append(
             SelectOptionDict(
@@ -436,20 +445,20 @@ def _finalize_device_options(
     """Merge the conditional options into a complete device config."""
     device_type = SomfyDeviceType(device[CONF_DEVICE_TYPE])
     protocol = SomfyProtocol(device.get(CONF_PROTOCOL, SomfyProtocol.RTS_56BIT.value))
-    is_receiver = device_type in (SomfyDeviceType.SOCKET, SomfyDeviceType.LIGHT)
+    has_toggle_command = device_type in TOGGLE_COMMAND_DEVICE_TYPES
     is_cover = device_type in COVER_DEVICE_TYPES
     is_light = device_type == SomfyDeviceType.LIGHT
     is_80bit = protocol == SomfyProtocol.RTS_80BIT
     is_tilt_capable = device_type in TILT_DEVICE_TYPES
     is_flip_excluded = device_type in FLIP_COMMAND_EXCLUDED_DEVICE_TYPES
-    is_cover_type = device_type in COVER_DEVICE_TYPES
+    has_favorite = is_cover and device_type not in ONE_BUTTON_DEVICE_TYPES
     complete = dict(device)
     complete[CONF_TOGGLE_COMMAND] = (
         user_input.get(
             CONF_TOGGLE_COMMAND,
             str(complete.get(CONF_TOGGLE_COMMAND, SomfyCommand.MY.value)),
         )
-        if is_receiver
+        if has_toggle_command
         else SomfyCommand.MY.value
     )
     complete[CONF_INVERT] = (
@@ -466,12 +475,14 @@ def _finalize_device_options(
         if is_cover
         else False
     )
-    if is_cover:
+    if has_favorite:
         my_position = user_input.get(
             CONF_MY_POSITION, complete.get(CONF_MY_POSITION, 50)
         )
         if my_position is not None:
             complete[CONF_MY_POSITION] = int(my_position)
+    elif is_cover:
+        complete[CONF_MY_POSITION] = None
     complete[CONF_TILT] = (
         bool(user_input.get(CONF_TILT, complete.get(CONF_TILT, False)))
         if is_tilt_capable
@@ -507,7 +518,7 @@ def _finalize_device_options(
                 CONF_SIMULATE_MY, complete.get(CONF_SIMULATE_MY, True)
             )
         )
-        if is_cover_type
+        if has_favorite
         else True
     )
     complete[CONF_STOP_METHOD] = (
@@ -517,7 +528,7 @@ def _finalize_device_options(
                 complete.get(CONF_STOP_METHOD, STOP_METHOD_MY),
             )
         )
-        if is_cover_type
+        if has_favorite
         else STOP_METHOD_MY
     )
     complete[CONF_BRIGHTNESS_STEP_PERCENT] = int(
@@ -1080,14 +1091,15 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             return self._edited_devices
         return list(self.config_entry.data.get(CONF_DEVICES, []))
 
-    def _apply_edits(self) -> None:
+    def _apply_edits(self, reload_required: bool = True) -> None:
         """Persist pending device edits into the config entry."""
         if self._edited_devices is None:
             return
         entry = self.config_entry
-        self.hass.config_entries.async_update_entry(
-            entry, data={**entry.data, CONF_DEVICES: self._edited_devices}
-        )
+        data = {**entry.data, CONF_DEVICES: self._edited_devices}
+        if reload_required and entry.data != data:
+            request_entry_reload(entry)
+        self.hass.config_entries.async_update_entry(entry, data=data)
         self._edited_devices = None
 
     async def async_step_init(
@@ -1327,7 +1339,10 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             device[CONF_LINKED_REMOTE_ADDRESSES] = addresses
             self._edited_devices = devices
             # Persisted right away: the remote is linked.
-            self._apply_edits()
+            self._apply_edits(reload_required=False)
+            self._refresh_linked_remote_entities(
+                devices, [self._add_remote_index]
+            )
             return await self.async_step_init()
 
         # Submitting without a selection refreshes the candidate list.
@@ -1752,7 +1767,10 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             }
             self._edited_devices = devices
             # Persisted right away: the remote is detached.
-            self._apply_edits()
+            self._apply_edits(reload_required=False)
+            self._refresh_linked_remote_entities(
+                devices, [self._remove_remote_index]
+            )
             self._remove_remote_index = None
             return await self.async_step_init()
         return self.async_show_form(
@@ -1926,16 +1944,12 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 # would leave the config out of sync with the motors,
                 # and a later run would re-pair (that is, toggle off)
                 # covers that are already group members.
-                self._apply_edits()
+                self._apply_edits(reload_required=False)
+                self._refresh_membership_entities(
+                    devices, [index], group_address
+                )
                 if self._member_pos < len(self._member_queue):
                     return await self.async_step_member_memory(None)
-                # Refresh the live entities before the group deletion
-                # below shifts the device indices.
-                self._refresh_membership_entities(
-                    devices,
-                    [i for i, _ in self._member_queue],
-                    group_address,
-                )
                 if self._group_delete_pending:
                     # The members forgot the address: drop the group.
                     del devices[self._group_index]
@@ -2036,9 +2050,11 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             devices = [dict(d) for d in devices]
             del devices[self._group_index]
             # Persisted right away: the removal is destructive.
+            data = {**self.config_entry.data, CONF_DEVICES: devices}
+            if self.config_entry.data != data:
+                request_entry_reload(self.config_entry)
             self.hass.config_entries.async_update_entry(
-                self.config_entry,
-                data={**self.config_entry.data, CONF_DEVICES: devices},
+                self.config_entry, data=data
             )
             self._edited_devices = devices
             self._group_index = None
@@ -2075,6 +2091,33 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         group_entity = by_address.get(group_address)
         if group_entity is not None:
             group_entity.async_write_ha_state()
+
+    def _refresh_linked_remote_entities(
+        self,
+        devices: list[dict[str, Any]],
+        changed_indices: list[int],
+    ) -> None:
+        """Push linked-remote edits to loaded entities without a reload."""
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        entities = getattr(runtime, "entities", None)
+        if not entities:
+            return
+        by_address = {
+            str(getattr(entity, "_address", "")): entity
+            for entity in entities.values()
+        }
+        for index in changed_indices:
+            entity = by_address.get(str(devices[index][CONF_ADDRESS]))
+            update = getattr(entity, "async_update_linked_remotes", None)
+            if callable(update):
+                update(
+                    [
+                        str(address)
+                        for address in devices[index].get(
+                            CONF_LINKED_REMOTE_ADDRESSES, []
+                        )
+                    ]
+                )
 
     async def async_step_pair_result(
         self, user_input: dict[str, Any] | None = None
@@ -2130,6 +2173,8 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 {**s, CONF_TRANSMITTER_ID: new_transmitter}
                 for s in entry.data.get(CONF_SENSORS, [])
             ]
+            if entry.data != data:
+                request_entry_reload(entry)
             self.hass.config_entries.async_update_entry(entry, data=data)
             return self.async_create_entry(title="", data=dict(entry.options or {}))
 

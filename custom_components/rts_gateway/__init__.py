@@ -68,6 +68,16 @@ class SomfyRTSRuntimeData:
     sensors: dict[Any, Any] = field(default_factory=dict)
     my_sensors: dict[str, Any] = field(default_factory=dict)
     my_numbers: dict[str, Any] = field(default_factory=dict)
+    options_snapshot: dict[str, Any] = field(default_factory=dict)
+    reload_requested: bool = False
+
+
+@callback
+def request_entry_reload(entry: ConfigEntry) -> None:
+    """Mark a structural data change for the next update listener."""
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is not None:
+        runtime.reload_requested = True
 
 
 def _rx_enabled(entry: ConfigEntry) -> bool:
@@ -166,7 +176,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Per-entry runtime data lives on the entry itself; Home Assistant
     # clears it automatically when the entry is unloaded.
-    entry.runtime_data = SomfyRTSRuntimeData()
+    entry.runtime_data = SomfyRTSRuntimeData(
+        options_snapshot=dict(entry.options)
+    )
     hass.data[DOMAIN].setdefault("loaded_entries", set()).add(
         entry.entry_id
     )
@@ -181,8 +193,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry when its options change."""
-    await hass.config_entries.async_reload(entry.entry_id)
+    """Reload for options changes and marked structural data changes only."""
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is None:
+        await hass.config_entries.async_reload(entry.entry_id)
+        return
+
+    options_snapshot = getattr(runtime, "options_snapshot", None)
+    options_changed = options_snapshot is None or entry.options != options_snapshot
+    reload_requested = bool(getattr(runtime, "reload_requested", False))
+    if options_changed or reload_requested:
+        await hass.config_entries.async_reload(entry.entry_id)
+    runtime.options_snapshot = dict(entry.options)
+    runtime.reload_requested = False
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

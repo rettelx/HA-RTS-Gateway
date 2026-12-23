@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from types import MappingProxyType
+from unittest.mock import AsyncMock
 
 import pytest
 from fakes import FakeConfigEntry
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntries, ConfigEntry
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from custom_components.rts_gateway import (
@@ -127,7 +131,7 @@ def test_options_override_enable_rx():
     assert _rx_enabled(entry) is True
 
 
-def test_update_listener_reloads_entry(hass, fake_rf):
+def test_update_listener_reloads_entry_on_options_change(hass, fake_rf):
     async def scenario():
         assert await async_setup(hass, None) is True
         entry = make_entry()
@@ -135,7 +139,106 @@ def test_update_listener_reloads_entry(hass, fake_rf):
 
         (listener,) = entry.update_listeners
         await listener(hass, entry)
-        assert entry.entry_id in hass.config_entries.reloads
+        assert hass.config_entries.reloads == []
+
+        entry.options["enable_rx"] = False
+        await listener(hass, entry)
+        assert hass.config_entries.reloads == [entry.entry_id]
+
+    asyncio.run(scenario())
+
+
+def test_update_listener_preserves_reload_request_on_failure(
+    hass, fake_rf, monkeypatch
+):
+    """Un reload en echec ne fait pas perdre la demande structurelle."""
+    from custom_components.rts_gateway import request_entry_reload
+
+    async def scenario():
+        assert await async_setup(hass, None) is True
+        entry = make_entry()
+        await async_setup_entry(hass, entry)
+        request_entry_reload(entry)
+
+        async def fail_reload(entry_id):
+            raise ConfigEntryNotReady("boom")
+
+        monkeypatch.setattr(hass.config_entries, "async_reload", fail_reload)
+        (listener,) = entry.update_listeners
+        with pytest.raises(ConfigEntryNotReady):
+            await listener(hass, entry)
+
+        assert entry.runtime_data.reload_requested is True
+        assert entry.runtime_data.options_snapshot == {}
+
+    asyncio.run(scenario())
+
+
+def test_real_ha_listener_filters_reloads(tmp_path):
+    """Le vrai HA notifie sur data, mais seule une cause recharge l'entree."""
+    from custom_components.rts_gateway import (
+        SomfyRTSRuntimeData,
+        _async_update_listener,
+        request_entry_reload,
+    )
+
+    async def scenario():
+        hass = HomeAssistant(str(tmp_path))
+        hass.config_entries = ConfigEntries(hass, {})
+        reload = AsyncMock()
+        hass.config_entries.async_reload = reload
+        entry = ConfigEntry(
+            data={"value": 1},
+            discovery_keys=MappingProxyType({}),
+            domain=DOMAIN,
+            minor_version=1,
+            options={},
+            source=SOURCE_IGNORE,
+            subentries_data=None,
+            title="Test",
+            unique_id=None,
+            version=1,
+        )
+        entry.runtime_data = SomfyRTSRuntimeData(options_snapshot={})
+        try:
+            await hass.config_entries.async_add(entry)
+            seen = []
+
+            async def listener(_hass, updated_entry):
+                seen.append(updated_entry.data["value"])
+                await _async_update_listener(_hass, updated_entry)
+
+            entry.add_update_listener(listener)
+            assert hass.config_entries.async_update_entry(
+                entry, data={"value": 2}
+            )
+            await hass.async_block_till_done()
+            assert seen == [2]
+            reload.assert_not_awaited()
+
+            assert not hass.config_entries.async_update_entry(
+                entry, data={"value": 2}
+            )
+            await hass.async_block_till_done()
+            assert seen == [2]
+
+            assert hass.config_entries.async_update_entry(
+                entry, options={"enable_rx": False}
+            )
+            await hass.async_block_till_done()
+            assert seen == [2, 2]
+            reload.assert_awaited_once_with(entry.entry_id)
+
+            reload.reset_mock()
+            request_entry_reload(entry)
+            assert hass.config_entries.async_update_entry(
+                entry, data={"value": 3}
+            )
+            await hass.async_block_till_done()
+            assert seen == [2, 2, 3]
+            reload.assert_awaited_once_with(entry.entry_id)
+        finally:
+            await hass.async_stop(force=True)
 
     asyncio.run(scenario())
 
