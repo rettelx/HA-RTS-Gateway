@@ -124,6 +124,7 @@ class FakeConfigEntries:
             changed = True
         if changed:
             self.updated.append((entry, kwargs))
+        return changed
 
     async def async_forward_entry_setups(self, entry, platforms):
         self.forwarded.append((entry, list(platforms)))
