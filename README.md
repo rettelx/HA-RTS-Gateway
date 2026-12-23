@@ -87,7 +87,7 @@ Details below.
 
 ## ✅ Features
 
-### 🪟 Covers — tested
+### 🪟 Covers
 
 Roller shutters, venetian blinds, curtains (left/right/center opening),
 awnings, garage doors (1 or 3 buttons) and gates (left/right/center,
@@ -98,7 +98,22 @@ awnings, garage doors (1 or 3 buttons) and gates (left/right/center,
 - **MY favorite position** — simulated by Home Assistant or native,
   depending on the motor.
 - **Tilt** for venetian blinds — 80-bit step wheel or 56-bit timed motor.
-- Two buttons on each cover: *MY position* and *Position recalibration*.
+- On covers with distinct commands, two buttons: *MY position* and
+  *Position recalibration*.
+- **One-button garage doors and gates** (`garage1`, `lgate1`, `cgate1`,
+  `rgate1`) use a cyclic physical button (`MY` by default, configurable).
+  `OPEN` and `CLOSE` are aliases for this cycle; `STOP` cycles only while
+  moving and sends nothing when idle. MY/Toggle received frames follow the
+  same cycle, without favorite or long-MY handling. At an intermediate
+  position, the cycle reverses the last movement direction and defaults
+  to opening when no direction is known, matching the reference behavior.
+  Target positioning, favorite and recalibration actions are rejected and
+  their entities are omitted because they cannot be inferred from one button.
+  Manual estimate realignment remains available and sends no RF frame.
+  These types cannot be members of RTS groups because each motor's cycle
+  state is independent. This path, including PROG pairing and MY/Toggle RX
+  interpretation, is unit-tested but not hardware-validated; the specific
+  80-bit Toggle encoding is not enabled.
 
 ### 👥 Cover groups — tested
 
@@ -108,6 +123,8 @@ motors (reserved range 1,000,000 – 2,097,151).
 - Open/close send a **single frame on the group address**.
 - Setting a position drives **each member individually**.
 - The displayed position is the **average** of the members.
+- One-button garage/gate types are rejected as group members: their cycle
+  state cannot be inferred safely for a group.
 
 See [Cover groups](#-cover-groups) for details.
 
@@ -126,13 +143,15 @@ buttons.
 - On/Off RTS sockets (`switch`).
 - Dimmer sockets and light receivers (`light`).
 - Sun/wind sensors Sunis / Eolis / Soliris (`binary_sensor`). Alarms
-  are also reported as attributes on linked shutters.
+  are also reported as attributes on linked shutters. A dedicated
+  virtual sensor can transmit wind/sun state with `send_sensor_state`;
+  real sensor pairing and RF compatibility remain untested.
 
 See the [supported devices table](#supported-devices).
 
 ### 🧩 Services and events
 
-14 services (MY position, recalibration, pairing, raw commands…).
+15 services (MY position, recalibration, pairing, raw commands, virtual sensors…).
 See [Services](#-services).
 
 A `rts_gateway_frame` event fires **once per button press**, on the
@@ -154,6 +173,7 @@ hardware**:
   remotes).
 - **Light/switch** platforms, sun/wind sensors.
 - **Tilt** (56 and 80 bit), gates and curtains.
+- **One-button garage/gate cycles**, including MY/Toggle RX interpretation.
 
 Feedback welcome!
 
@@ -339,6 +359,9 @@ Not covered: dry contacts on GPIO relays, **io-homecontrol** motors,
   target.
 - The `memorize_my_position` service sends a long MY press: the motor
   memorizes its current position as the favorite (native MY only).
+- These favorite semantics do **not** apply to one-button covers: MY is
+  their cycle button, and favorite/position/recalibration actions are
+  rejected rather than emitting an unpredictable frame.
 
 ### Device settings, editable at any time
 
@@ -450,10 +473,51 @@ sequence without confirmation — keep them for automations.
 Declare them from the add menu. Each sensor exposes two
 `binary_sensor` entities (wind, sun). It also updates the
 `wind_alarm`/`sun_alarm` attributes of linked shutters (`link_remote`
-with the sensor's address).
+with the sensor's address). A declared virtual sensor address may be
+linked for these attributes, but an address owned by another device is
+still rejected.
+
+For virtual transmission, use a **dedicated virtual address**, never a
+cloned physical sensor or remote address. Pair that address with the
+motor according to the motor manufacturer's procedure, then send both
+alarm bits explicitly:
+
+```yaml
+service: rts_gateway.send_sensor_state
+data:
+  entity_id: binary_sensor.virtual_wind
+  wind: true
+  sun: false
+  repeat: 3
+```
+
+The payload travels in the sensor frame's 16-bit field and does not
+consume a rolling-code counter. After an accepted TX, both local HA
+entities are updated; a filtered radio loopback is not applied twice.
+Real Sunis/Eolis/Soliris pairing, sensor-specific RF details and motor
+reactions require hardware validation. No automatic cover reaction is
+built into the integration.
 
 If a motor reacts on its own to an alarm, realign its position with
 `set_position`.
+
+**Example automation only — adapt and test it before enabling it.** Keep
+people and objects clear of the motor, verify its limits and reaction,
+and replace the example entity IDs. This example closes an awning when
+the wind alarm turns on; it is not executed by the integration itself:
+
+```yaml
+automation:
+  - alias: "Example only - wind protection"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.virtual_wind
+        to: "on"
+    action:
+      - service: cover.close_cover
+        target:
+          entity_id: cover.awning
+```
 
 ---
 
@@ -470,17 +534,19 @@ If a motor reacts on its own to an alarm, realign its position with
 | `send_prog` | short PROG: pairs / unpairs the gateway's address |
 | `set_position` / `set_tilt_position` | realign the estimate without moving the motor |
 | `recalibrate` | nearest end stop → back to start |
-| `send_command` | raw RTS command (UP, DOWN, MY, STOP, PROG, STEP_*) |
+| `send_command` | explicit raw RTS command (UP, DOWN, MY, STOP, PROG, STEP_*, FLAG, SUN_FLAG, TOGGLE); unvalidated 80-bit combinations are rejected |
 | `send_step_command` | step with explicit size, 1-127 (80 bit) |
+| `send_sensor_state` | send wind/sun bits from a declared virtual sensor (hardware validation required) |
 
 ### The `rts_gateway_frame` event
 
 Each button press fires a **single** event, on the first frame of the
 press. The air repeats (same rolling code) are not re-reported.
 
-Fields: `address`, `command`, `command_code`, `rolling_code`, `step`,
-`bits`, `device` (the `radio_frequency` receiver entity that heard the
-frame) and `source`:
+Fields: `address`, `command`, `command_code`, `enc_key`, `rolling_code`,
+`step`, `bits`, `device` (the `radio_frequency` receiver entity that heard
+the frame) and `source`. Unknown commands are emitted with `command: null`
+and their raw `command_code`, but are never forwarded to entity logic.
 
 - `remote` — a physical remote (or any other RTS transmitter);
 - `gateway` — the loopback of the gateway's own transmissions. This
@@ -502,9 +568,23 @@ frame) and `source`:
   `tilt_step_percent` for the estimate, `step_size` for the frame).
   On 56 bit, a timed tilt motor (`tilt_time_ms`). A short press of a
   physical remote is read as up/down, a long press (≥ 15 repeats) as
-  tilt.
+  tilt. On RX, the received wheel `step` scales the configured tilt or
+  brightness estimate by `step / step_size`; zero (or an invalid
+  configured size) uses the configured per-frame estimate. Nonzero deltas
+  are rounded with a minimum of one unit. This is still an estimate and
+  must be calibrated with the actual remote and motor.
 - The RTS frequency is **433.42 MHz**. Configure the radio with
   `frequency: 433.42MHz`.
+
+The 80-bit TX path currently keeps its local fixed `0xA7` key and 12/14
+sync pulses. `tests/test_rts_protocol.py` includes independent byte-exact
+UP/STOP vectors derived from the pinned reference source. They exposed and
+verify the corrected logical STOP extension `0xF1` (`b8=0x2F`, high nibble
+`0xF0` in `b9`, and `b7=0xC4` initially then `0x84` on repeats). The
+reference's derived keys and 12/6 active-repeat path still differ, and its
+comments are contradictory. No key or RF timing was changed on that basis:
+captures and hardware validation are still required before claiming
+compatibility.
 
 ### Address and rolling-code rules
 
@@ -517,7 +597,11 @@ frame) and `source`:
 - That is why the integration generates a unique address per device
   and persists its rolling codes in HA storage. After a restart, the
   gateway resumes its counter and stays inside the motor's acceptance
-  window.
+  window. Counters wrap explicitly modulo 65536 (65535 → 0 → 1), and
+  malformed stored values are normalized or reset to the initial counter.
+  There is no automatic RX-based resynchronization because shared addresses
+  and loopback make it unsafe. Acceptance of the zero boundary remains a
+  hardware-validation item.
 - Do not reuse an existing remote's address. Every RTS transmitter
   must have a unique address. Physical remotes keep their own address
   and are only *listened to* via `link_remote`, never imitated.
@@ -594,21 +678,29 @@ frame) and `source`:
 
 ## 🧪 Development
 
+Use separate virtual environments for Home Assistant/tests and ESPHome,
+stored outside this repository (for example as sibling directories). Their
+dependency sets can conflict.
+
 ```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux/macOS: source .venv/bin/activate
+python -m venv ../rts-gateway-ha-venv
+# Windows: ..\rts-gateway-ha-venv\Scripts\activate
+# Linux/macOS: source ../rts-gateway-ha-venv/bin/activate
 python -m pip install -r requirements_test.txt
 ```
 
 ```bash
-python -m pytest tests/ -q                       # 419 tests
+python -m pytest tests/ -q                       # 497 tests
 python -m mypy custom_components/rts_gateway     # strict
 python -m ruff check tests custom_components/rts_gateway
 ```
 
 Strict typing (Platinum checklist), 96 % coverage (gated in CI) —
 configuration in `mypy.ini`.
+
+See [SECURITY.md](SECURITY.md) for private vulnerability reporting, RTS
+limitations, safe operation, and rolling-code backups. Use a second
+environment such as `../rts-gateway-esphome-venv` for ESPHome commands.
 
 GitHub Actions:
 
@@ -637,11 +729,11 @@ ESP32: CC1101 (RX) -> GDO2 (IO1) -> remote_receiver -> ir_rf_proxy
    -> cover updates + rts_gateway_frame event
 ```
 
-Frame encoding (checksum, obfuscation, Manchester, repeats) is handled
-by the `rf_protocols` library of the native `radio_frequency`
-integration. Frame decoding (RX) runs in Python
-(`protocols/rts.py::decode_timings`), tested against the encoder
-output in `tests/test_rts_protocol.py`.
+For 56-bit TX, frame encoding (checksum, obfuscation, Manchester,
+repeats) is handled by the `rf_protocols` library of the native
+`radio_frequency` integration. The 80-bit encoder and both RX decoders
+run in Python (`protocols/rts.py`), tested with independent vectors and
+captures in `tests/test_rts_protocol.py`.
 
 Rolling codes are persisted in HA storage (`rts_gateway.rolling_codes`).
 They survive restarts — an absolute requirement not to unpair the
