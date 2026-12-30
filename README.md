@@ -690,7 +690,7 @@ python -m pip install -r requirements_test.txt
 ```
 
 ```bash
-python -m pytest tests/ -q                       # 497 tests
+python -m pytest tests/ -q                       # 498 tests
 python -m mypy custom_components/rts_gateway     # strict
 python -m ruff check tests custom_components/rts_gateway
 ```

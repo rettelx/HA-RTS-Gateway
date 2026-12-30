@@ -414,7 +414,7 @@
       },
       "remove_device_confirm": {
         "title": "🗑️ Confirm Removal",
-        "description": "Remove {name} (address {address}) from Home Assistant?\n\n**Unchecked (default):** only the device disappears from Home Assistant. The motor keeps the gateway and group addresses and still responds to them — it will still move on group commands (e.g. 'Tous').\n\n**Checked:** the gateway first runs the guided unpairing (the group addresses, then its own) — the motor forgets them and no longer responds to the gateway or the groups — then the device is removed. Physical remotes are not affected.",
+        "description": "Remove {name} (address {address}) from Home Assistant?\n\n**Unchecked (default):** only the device disappears from Home Assistant. The motor keeps the gateway and group addresses and still responds to them — it will still move on group commands.\n\n**Checked:** the gateway first runs the guided unpairing (the group addresses, then its own) — the motor forgets them and no longer responds to the gateway or the groups — then the device is removed. Physical remotes are not affected.",
         "data": {
           "unpair": "Unpair the motor first (guided)"
         }
@@ -568,6 +568,14 @@
       "set_my_position": {
         "name": "Set My position",
         "icon": "mdi:pencil"
+      }
+    }
+  },
+  "selector": {
+    "rts_protocol": {
+      "options": {
+        "rts_56bit": "RTS 56-bit",
+        "rts_80bit": "RTS 80-bit"
       }
     }
   },

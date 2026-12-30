@@ -108,6 +108,7 @@ def step_add_device_schema(hass: HomeAssistant) -> vol.Schema:
                 selector.SelectSelectorConfig(
                     options=[p.value for p in SomfyProtocol],
                     mode=selector.SelectSelectorMode.LIST,
+                    translation_key="rts_protocol",
                 )
             ),
             vol.Optional(CONF_OPEN_TIME_MS, default=DEFAULT_OPEN_TIME_MS): selector.NumberSelector(

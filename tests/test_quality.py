@@ -80,6 +80,23 @@ def test_en_fr_parity(strings, fr):
     assert _leaf_keys(strings) == _leaf_keys(fr)
 
 
+def test_protocol_selector_translations(strings, fr):
+    """Protocol choices use native HA selector translations in EN and FR."""
+    schema = config_flow.step_add_device_schema(None)
+    field = next(
+        validator
+        for marker, validator in schema.schema.items()
+        if getattr(marker, "schema", None) == const.CONF_PROTOCOL
+    )
+    assert field.config["translation_key"] == "rts_protocol"
+
+    expected = {protocol.value for protocol in const.SomfyProtocol}
+    for translations in (strings, fr):
+        options = translations["selector"]["rts_protocol"]["options"]
+        assert set(options) == expected
+        assert all(label and label != key for key, label in options.items())
+
+
 def test_repair_issue_translations(strings, fr):
     """Les repairs ont un titre, une description et leur placeholder EN/FR."""
     for translations in (strings, fr):
@@ -159,6 +176,8 @@ def test_exception_keys_exist(strings, fr):
     ):
         source = _module_source(module)
         raised |= set(re.findall(r'translation_key="(\w+)"', source))
+    # SelectSelector keys are translated under "selector", not as errors.
+    raised -= set(strings.get("selector", {}))
     for key in raised:
         in_exceptions = key in strings.get("exceptions", {})
         in_config = key in strings["config"].get("error", {})

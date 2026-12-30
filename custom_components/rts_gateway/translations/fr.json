@@ -414,7 +414,7 @@
       },
       "remove_device_confirm": {
         "title": "🗑️ Confirmer le retrait",
-        "description": "Retirer {name} (adresse {address}) de Home Assistant ?\n\n**Case décochée (par défaut) :** seul le volet disparaît de Home Assistant. Le moteur garde les adresses de la passerelle et des groupes : il bougera encore avec les ordres du groupe (ex. « Tous »).\n\n**Case cochée :** la passerelle exécute d'abord le désappairage guidé (adresses des groupes, puis adresse propre) — le moteur les oublie et ne répondra plus à la passerelle ni aux groupes — puis le volet est retiré. Les télécommandes physiques ne sont pas concernées.",
+        "description": "Retirer {name} (adresse {address}) de Home Assistant ?\n\n**Case décochée (par défaut) :** seul le volet disparaît de Home Assistant. Le moteur garde les adresses de la passerelle et des groupes : il bougera encore avec les ordres du groupe.\n\n**Case cochée :** la passerelle exécute d'abord le désappairage guidé (adresses des groupes, puis adresse propre) — le moteur les oublie et ne répondra plus à la passerelle ni aux groupes — puis le volet est retiré. Les télécommandes physiques ne sont pas concernées.",
         "data": {
           "unpair": "Désappairer d'abord le moteur (guidé)"
         }
@@ -568,6 +568,14 @@
       "set_my_position": {
         "name": "Définir la position MY",
         "icon": "mdi:pencil"
+      }
+    }
+  },
+  "selector": {
+    "rts_protocol": {
+      "options": {
+        "rts_56bit": "RTS 56 bits",
+        "rts_80bit": "RTS 80 bits"
       }
     }
   },
