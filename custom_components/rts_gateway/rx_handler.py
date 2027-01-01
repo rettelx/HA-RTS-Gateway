@@ -273,6 +273,22 @@ class SomfyRTSRxHandler:
         self._subscriptions.clear()
 
 
+    def _is_known_address(self, address: int) -> bool:
+        """Return whether an address belongs to a configured device or remote."""
+        for entry in self._hass.config_entries.async_entries(DOMAIN):
+            runtime = getattr(entry, "runtime_data", None)
+            if runtime is None:
+                continue
+            for entity in runtime.entities.values():
+                if address in entity.linked_remote_addresses_int or (
+                    address == entity._address_int
+                ):
+                    return True
+            for sensor in runtime.sensors.values():
+                if sensor._address_int == address:
+                    return True
+        return False
+
     @callback
     def _dispatch(
         self,
@@ -284,8 +300,12 @@ class SomfyRTSRxHandler:
         bits: int = 56,
         command_code: int = 0,
         enc_key: int = 0,
-    ) -> None:
-        """Forward a frame to all matching covers and fire an event."""
+    ) -> bool:
+        """Dispatch a frame and return whether Home Assistant recognizes it.
+
+        Recognition depends on the address or an intentional own loopback,
+        not on event firing or whether entity forwarding is filtered.
+        """
         now = time.monotonic()
 
         # Every RTS press is repeated on air several times with the same
@@ -369,6 +389,7 @@ class SomfyRTSRxHandler:
         # is keyed by (address, rolling_code) in rf.async_send_command.
         sent_until = recent_tx.get((address, rolling_code))
         is_loopback = sent_until is not None and now < sent_until
+        recognized = is_loopback or self._is_known_address(address)
 
         if new_press:
             self._fire_frame_event(
@@ -377,7 +398,7 @@ class SomfyRTSRxHandler:
                 enc_key=enc_key,
             )
         if is_loopback or not forward_to_entities:
-            return
+            return recognized
         if command is None:
             # Keep unknown frames observable on the event bus, but never
             # pass None into entity logic where it could be misinterpreted.
@@ -387,7 +408,7 @@ class SomfyRTSRxHandler:
                 enc_key,
                 address,
             )
-            return
+            return recognized
         if new_press:
             self._seen[address] = {
                 "time": now,
@@ -426,6 +447,7 @@ class SomfyRTSRxHandler:
                 address,
                 command.value if command else "?",
             )
+        return recognized
 
     def _fire_frame_event(
         self,
@@ -458,16 +480,23 @@ class SomfyRTSRxHandler:
     @callback
     def _handle_signal(
         self, receiver_id: str, signal: RadioFrequencyReceivedSignal
-    ) -> None:
-        """Decode a raw RF burst and dispatch it when it is an RTS frame."""
+    ) -> bool:
+        """Decode and dispatch an RTS burst, returning HA recognition.
+
+        Known addresses and intentional own loopback are recognized even
+        when duplicate or loopback filtering prevents entity updates.
+        Unknown addresses still produce events, and supported commands
+        feed discovery, but return False so they do not update the HA
+        receiver timestamp. Noise and undecodable bursts are not recognized.
+        """
 
         timings = list(signal.timings)
         if sum(abs(t) for t in timings) < MIN_RTS_BURST_US:
-            return
+            return False
         frame = decode_timings(timings)
         if frame is None:
-            return
-        self._dispatch(
+            return False
+        return self._dispatch(
             frame.address,
             frame.command,
             frame.rolling_code,

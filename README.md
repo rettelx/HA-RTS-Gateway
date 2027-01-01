@@ -433,6 +433,20 @@ A remote's address can also be observed in the `rts_gateway_frame`
 event. With the example firmware, raw bursts also show up in the
 ESPHome logs with `dump: raw` on `remote_receiver`.
 
+On HA 2027.1+, the receiver's last-received timestamp changes only
+when at least one RF subscriber recognizes a frame. This gateway
+returns `True` for frames from configured or linked addresses and for
+its own loopback, including repeats and unsupported commands from
+known addresses. It returns `False` for noise, undecodable bursts, and
+unlinked addresses.
+
+Unlinked frames still fire `rts_gateway_frame` events. Those with
+supported commands also feed remote discovery; unsupported commands
+remain event-only, as before. HA leaves the receiver timestamp
+unchanged for unlinked frames unless another subscriber recognizes
+them. Duplicate and loopback filtering are unchanged. HA 2026.12
+ignores the callback result, so the same code remains compatible.
+
 ### Position drift
 
 RTS motors have no position feedback: the estimate drifts slowly.
@@ -713,7 +727,7 @@ python -m pip install -r requirements_test.txt
 ```
 
 ```bash
-python -m pytest tests/ -q                       # 516 tests
+python -m pytest tests/ -q                       # 518 tests
 python -m mypy custom_components/rts_gateway     # strict
 python -m ruff check tests custom_components/rts_gateway
 ```

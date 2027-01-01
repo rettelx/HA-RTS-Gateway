@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 from fakes import FakeConfigEntry
+from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.rts_gateway import rf
@@ -44,6 +45,39 @@ def test_get_transmitters_swallows_errors(hass, monkeypatch):
 
     monkeypatch.setattr(rf, "async_get_transmitters", raise_missing)
     assert rf.get_transmitters(hass) == []
+
+
+def test_subscribe_receiver_preserves_bool_callback(hass, monkeypatch):
+    """Pass the original callback through for both HA callback contracts."""
+    receiver_id = "radio_frequency.test_radio_rx"
+    captured = {}
+    unsubscribe_calls = []
+
+    def unsubscribe():
+        unsubscribe_calls.append(True)
+
+    def fake_subscribe(hass_arg, actual_receiver_id, signal_callback):
+        assert hass_arg is hass
+        assert actual_receiver_id == receiver_id
+        captured["callback"] = signal_callback
+        return unsubscribe
+
+    monkeypatch.setattr(rf, "async_subscribe_receiver", fake_subscribe)
+    results = iter((True, False))
+
+    def signal_callback(signal: RadioFrequencyReceivedSignal) -> bool:
+        return next(results)
+
+    unsub = rf.subscribe_receiver(hass, receiver_id, signal_callback)
+    callback = captured["callback"]
+    signal = RadioFrequencyReceivedSignal(timings=[100, -100])
+
+    assert unsub is unsubscribe
+    assert callback is signal_callback
+    assert callback(signal) is True
+    assert callback(signal) is False
+    unsub()
+    assert unsubscribe_calls == [True]
 
 
 def test_send_command_draws_rolling_code_inside_lock(hass, native_rf, monkeypatch):

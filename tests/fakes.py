@@ -276,14 +276,15 @@ class FakeRF:
         return _unsub
 
     def emit(self, timings, receiver_id="radio_frequency.test_radio_rx"):
-        """Deliver a raw RF burst to every subscribed signal callback."""
+        """Deliver a raw burst and return every subscribed callback result."""
         from homeassistant.components.radio_frequency.entity import (
             RadioFrequencyReceivedSignal,
         )
 
         signal = RadioFrequencyReceivedSignal(timings=list(timings))
-        for cb in list(self.subscriptions.get(receiver_id, [])):
-            cb(signal)
+        return [
+            cb(signal) for cb in list(self.subscriptions.get(receiver_id, []))
+        ]
 
     async def async_send_command(
         self,

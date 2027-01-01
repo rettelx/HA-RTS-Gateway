@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from typing import Any, cast
 
 from homeassistant.components.radio_frequency import (
     ModulationType,
@@ -112,10 +113,22 @@ def get_receivers(hass: HomeAssistant) -> list[str]:
 def subscribe_receiver(
     hass: HomeAssistant,
     receiver_id: str,
-    signal_callback: Callable[[RadioFrequencyReceivedSignal], None],
+    signal_callback: Callable[[RadioFrequencyReceivedSignal], bool],
 ) -> CALLBACK_TYPE:
-    """Subscribe to the raw RF signals received by a receiver entity."""
-    return async_subscribe_receiver(hass, receiver_id, signal_callback)
+    """Subscribe to raw RF signals with a cross-version callback contract.
+
+    HA 2026.12 ignores the callback result but annotates it as None;
+    HA 2027.1 requires a bool. Cast only at this API boundary so the same
+    typed callback works with both versions.
+    """
+    return async_subscribe_receiver(
+        hass,
+        receiver_id,
+        cast(
+            Callable[[RadioFrequencyReceivedSignal], Any],
+            signal_callback,
+        ),
+    )
 
 
 def _validate_inputs(

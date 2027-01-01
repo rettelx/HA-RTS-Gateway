@@ -95,7 +95,9 @@ def fire(handler, *, address, command, rolling_code, device="gw", step=0, bits=5
         )
     else:
         timings = encode56(address, command, rolling_code)
-    handler._handle_signal(device, RadioFrequencyReceivedSignal(timings=timings))
+    return handler._handle_signal(
+        device, RadioFrequencyReceivedSignal(timings=timings)
+    )
 
 
 def test_setup_and_cleanup_subscribes_receivers(hass, fake_rf):
@@ -119,6 +121,29 @@ def test_setup_and_cleanup_subscribes_receivers(hass, fake_rf):
     )
     handler._sync_subscriptions()
     assert not fake_rf.subscriptions.get("radio_frequency.test_radio_rx")
+
+
+def test_subscribed_callback_returns_recognition(hass, fake_rf):
+    """The callback registered with HA returns bool on every RX path."""
+    from custom_components.rts_gateway.const import EVENT_FRAME
+
+    entity = make_entity(address_int=1000)
+    handler = make_handler(hass, entities=[entity])
+    handler.async_setup()
+    receiver_id = "radio_frequency.test_radio_rx"
+
+    assert fake_rf.emit(encode56(1000, 2, 5), receiver_id) == [True]
+    assert fake_rf.emit(encode56(9999, 2, 6), receiver_id) == [False]
+    assert fake_rf.emit(encode56(8888, 15, 7), receiver_id) == [False]
+    assert fake_rf.emit([100, -100], receiver_id) == [False]
+
+    # Unsupported commands stay event-only; supported unknown frames are discovered.
+    events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
+    assert any(e["data"]["address"] == 8888 for e in events)
+    discovered = {item["address"] for item in handler.recent_addresses()}
+    assert 9999 in discovered
+    assert 8888 not in discovered
+    handler.async_cleanup()
 
 
 def test_receiver_appearing_later_gets_subscribed(hass, fake_rf):
@@ -293,7 +318,7 @@ def test_resync_interval_fires(hass, fake_rf, no_rx_trackers):
 def test_dispatch_matches_own_address(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
-    fire(handler, address=1000, command=2, rolling_code=5)
+    assert fire(handler, address=1000, command=2, rolling_code=5) is True
     entity.async_update_from_rx.assert_called_once_with(
         SomfyCommand.UP, 5, "gw", 0, 1
     )
@@ -303,7 +328,7 @@ def test_dispatch_matches_linked_remote(hass):
     entity = make_entity(address_int=1000, linked=[2000])
     other = make_entity(address_int=3000)
     handler = make_handler(hass, entities=[entity, other])
-    fire(handler, address=2000, command=4, rolling_code=6)
+    assert fire(handler, address=2000, command=4, rolling_code=6) is True
     entity.async_update_from_rx.assert_called_once_with(
         SomfyCommand.DOWN, 6, "gw", 0, 1
     )
@@ -313,7 +338,8 @@ def test_dispatch_matches_linked_remote(hass):
 def test_unlinked_address_is_not_forwarded(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
-    fire(handler, address=9999, command=2, rolling_code=5)
+    # Dispatch still runs for events/discovery, but HA does not recognize it.
+    assert fire(handler, address=9999, command=2, rolling_code=5) is False
     entity.async_update_from_rx.assert_not_called()
 
 
@@ -323,12 +349,13 @@ def test_loopback_of_own_transmissions_is_ignored(hass):
     recent_tx = hass.data[DOMAIN].setdefault("recent_tx", {})
     recent_tx[(1000, 5)] = time.monotonic() + TX_LOOPBACK_MARGIN_S
 
-    fire(handler, address=1000, command=2, rolling_code=5)
+    # Loopback filtering changes dispatch, not RTS frame recognition.
+    assert fire(handler, address=1000, command=2, rolling_code=5) is True
     entity.async_update_from_rx.assert_not_called()
 
     # The same (address, code) received after the loopback window passes.
     recent_tx[(1000, 5)] = time.monotonic() - 1  # deadline passee
-    fire(handler, address=1000, command=2, rolling_code=5)
+    assert fire(handler, address=1000, command=2, rolling_code=5) is True
     entity.async_update_from_rx.assert_called_once()
 
 
@@ -354,14 +381,14 @@ def test_duplicates_are_forwarded_with_their_count(hass):
     n'est emis qu'une fois mais les entites voient chaque trame."""
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
-    fire(handler, address=1000, command=2, rolling_code=5)
-    fire(handler, address=1000, command=2, rolling_code=5)
-    fire(handler, address=1000, command=2, rolling_code=5)
+    assert fire(handler, address=1000, command=2, rolling_code=5) is True
+    assert fire(handler, address=1000, command=2, rolling_code=5) is True
+    assert fire(handler, address=1000, command=2, rolling_code=5) is True
     assert entity.async_update_from_rx.call_count == 3
     assert entity.async_update_from_rx.call_args_list[-1] == ((
         SomfyCommand.UP, 5, "gw", 0, 3),)
     # A different rolling code (new press) restarts the count.
-    fire(handler, address=1000, command=2, rolling_code=6)
+    assert fire(handler, address=1000, command=2, rolling_code=6) is True
     assert entity.async_update_from_rx.call_args_list[-1] == ((
         SomfyCommand.UP, 6, "gw", 0, 1),)
 
@@ -501,7 +528,7 @@ def test_sensor_frames_update_covers_and_binary_sensors(hass):
     sensor = make_sensor(address_int=3000)
     handler = make_handler(hass, entities=[cover], sensors=[sensor])
     # Sensor command nibble is 0xE = 14; rolling_code field holds the payload.
-    fire(handler, address=3000, command=14, rolling_code=0x03)
+    assert fire(handler, address=3000, command=14, rolling_code=0x03) is True
     cover.async_update_sensor_state.assert_called_once_with(0x03, "gw")
     sensor.async_update_from_rx.assert_called_once_with(0x03, "gw")
     cover.async_update_from_rx.assert_not_called()
@@ -513,9 +540,10 @@ def test_unmapped_command_fires_event_but_is_not_forwarded(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
     # 0xF is not mapped (RTW/RTV frames): preserve the raw event, but never
-    # pass None into entity logic. Repeats remain deduplicated.
-    fire(handler, address=1000, command=15, rolling_code=5)
-    fire(handler, address=1000, command=15, rolling_code=5)
+    # pass None into entity logic. The known address remains recognized;
+    # merely firing an event would not recognize an unknown address.
+    assert fire(handler, address=1000, command=15, rolling_code=5) is True
+    assert fire(handler, address=1000, command=15, rolling_code=5) is True
 
     entity.async_update_from_rx.assert_not_called()
     events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
@@ -529,18 +557,32 @@ def test_step_is_forwarded(hass):
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
     # 0x8B (139) is the 80-bit Step Up command byte.
-    fire(handler, address=1000, command=139, rolling_code=5, step=77, bits=80)
+    assert fire(
+        handler, address=1000, command=139, rolling_code=5, step=77, bits=80
+    ) is True
     entity.async_update_from_rx.assert_called_once_with(
         SomfyCommand.STEP_UP, 5, "gw", 77, 1
     )
 
 
-def test_invalid_timings_are_ignored(hass):
+def test_invalid_timings_are_ignored(hass, monkeypatch):
+    from custom_components.rts_gateway import rx_handler as rx_module
+
     entity = make_entity(address_int=1000)
     handler = make_handler(hass, entities=[entity])
+    decode = MagicMock(wraps=rx_module.decode_timings)
+    monkeypatch.setattr(rx_module, "decode_timings", decode)
 
-    handler._handle_signal("gw", RadioFrequencyReceivedSignal(timings=[100, -100] * 60))
-    handler._handle_signal("gw", RadioFrequencyReceivedSignal(timings=[]))
+    # Empty and nonempty short bursts return before the decoder is called.
+    for timings in ([], [100, -100]):
+        short = RadioFrequencyReceivedSignal(timings=timings)
+        assert handler._handle_signal("gw", short) is False
+    decode.assert_not_called()
+
+    # Long enough to attempt decoding, but not a valid RTS frame.
+    undecodable = RadioFrequencyReceivedSignal(timings=[100, -100] * 300)
+    assert handler._handle_signal("gw", undecodable) is False
+    decode.assert_called_once()
     entity.async_update_from_rx.assert_not_called()
 
 
@@ -618,7 +660,7 @@ def test_frame_event_unknown_address(hass):
     from custom_components.rts_gateway.const import EVENT_FRAME
 
     handler = make_handler(hass, entities=[])
-    fire(handler, address=999999, command=8, rolling_code=1)
+    assert fire(handler, address=999999, command=8, rolling_code=1) is False
     events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
     assert len(events) == 1
     assert events[0]["data"]["command"] == "PROG"
@@ -628,7 +670,9 @@ def test_frame_event_carries_bits_and_step(hass):
     from custom_components.rts_gateway.const import EVENT_FRAME
 
     handler = make_handler(hass, entities=[])
-    fire(handler, address=1000, command=139, rolling_code=7, step=42, bits=80)
+    assert fire(
+        handler, address=1000, command=139, rolling_code=7, step=42, bits=80
+    ) is False
     events = [e for e in hass.bus.events if e["type"] == EVENT_FRAME]
     assert events[0]["data"]["bits"] == 80
     assert events[0]["data"]["step"] == 42
@@ -641,8 +685,10 @@ def test_frame_event_carries_bits_and_step(hass):
 # =============================================================================
 def test_recent_addresses_tracks_remotes(hass):
     handler = make_handler(hass, entities=[])
-    fire(handler, address=7611744, command=2, rolling_code=1)
-    fire(handler, address=3502923, command=8, rolling_code=2)
+    assert fire(handler, address=7611744, command=2, rolling_code=1) is False
+    # An unknown repeated frame is still not recognized by HA.
+    assert fire(handler, address=7611744, command=2, rolling_code=1) is False
+    assert fire(handler, address=3502923, command=8, rolling_code=2) is False
 
     recent = handler.recent_addresses()
     addresses = [item["address"] for item in recent]
@@ -658,7 +704,8 @@ def test_recent_addresses_excludes_gateway_loopback(hass):
     handler = make_handler(hass, entities=[])
     recent_tx = hass.data[DOMAIN].setdefault("recent_tx", {})
     recent_tx[(1234567, 1)] = time.monotonic() + TX_LOOPBACK_MARGIN_S
-    fire(handler, address=1234567, command=2, rolling_code=1)
+    # Our own echo is recognized even when its address is not configured.
+    assert fire(handler, address=1234567, command=2, rolling_code=1) is True
 
     assert handler.recent_addresses() == []
 
