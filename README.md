@@ -160,11 +160,21 @@ enough to trigger automations from physical remote buttons.
 
 ### 🧪 Testing status
 
-Tested by the author on real hardware:
+Tested by the author on real hardware — **ESP32-S3-Zero** + CC1101
+(bundled example firmware) with **Simu Hz** shutters:
 
 - **56-bit roller shutters** — position estimate, MY, recalibration.
 - **Cover groups**.
 - **Physical remotes** — detection, command tracking.
+
+Reported working by users on real hardware:
+
+- **Broadlink RM4 Pro** transmitter (native `radio_frequency` entity, no
+  receiver) with **Simu Hz** 56-bit shutters — pairing, open, stop and
+  close with `repeat_count=0`
+  ([issue #7](https://github.com/rettelx/HA-RTS-Gateway/issues/7)).
+  Group pairing / long PROG and receive-side features remain untested on
+  this transmitter.
 
 Implemented from the protocol documentation but **not tested on real
 hardware**:
@@ -184,6 +194,10 @@ Feedback welcome!
 The integration needs a **transmitter** entity and (to track physical
 remotes) a **receiver** entity. Both must cover **433.42 MHz in OOK**.
 Any platform works: ESPHome, another integration, or a DIY bridge.
+Real-hardware validation so far: the bundled **ESP32 + CC1101** example
+firmware (author: ESP32-S3-Zero, Simu Hz shutters) and the
+**Broadlink RM4 Pro** as transmitter only (user report,
+`repeat_count=0`). See [Testing status](#-testing-status) for scope.
 
 ### Example firmware bundled in this repo (ESP32 + CC1101)
 

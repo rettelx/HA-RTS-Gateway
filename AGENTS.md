@@ -107,9 +107,9 @@ Files under `.esphome/`, `.venv/`, and other dependency directories are not proj
 
 ## Hardware validation and references
 
-The README distinguishes features tested on hardware from features that are only implemented. Do not broaden that claim without evidence: 80-bit operation, lights/switches, sensors, tilt, one-button cycles, and one-button PROG pairing must not be declared hardware-validated based only on unit tests.
+Author-validated setup: ESP32-S3-Zero + CC1101 (bundled example firmware) with Simu Hz 56-bit shutters — 56-bit roller shutter features (position estimate, MY, recalibration), cover groups, and physical remotes. The README distinguishes features tested on hardware from features that are only implemented. Do not broaden that claim without evidence: 80-bit operation, lights/switches, sensors, tilt, one-button cycles, and one-button PROG pairing must not be declared hardware-validated based only on unit tests.
 
-The `repeat_count` option reduces RF redundancy and is not hardware-validated by unit tests. Validate normal commands and long PROG/group pairing on each transmitter class. In particular, `repeat_count=0` does not guarantee that long RM4 Pro packets are accepted.
+The `repeat_count` option reduces RF redundancy and is not hardware-validated by unit tests. Validate normal commands and long PROG/group pairing on each transmitter class. User-validated on a Broadlink RM4 Pro (native `radio_frequency` transmitter, no receiver) with Simu Hz 56-bit shutters: pairing, open, stop and close work with `repeat_count=0` on 0.7.0 (issue #7, reported by Paul-Mrsch). Group pairing / long PROG and receive-side features remain unvalidated on this transmitter; `repeat_count=0` does not guarantee that long RM4 Pro packets are accepted.
 
 The local 80-bit encoder retains fixed key `0xA7` and 12/14 sync pulses. Independent byte-exact UP/STOP vectors verify its frame bytes and the corrected logical STOP extension `0xF1`; they are not RF acceptance captures. The reference's derived keys and 12/6 active-repeat path remain divergent. Do not change keys, syncs, or timings without independent vectors and appropriate hardware validation.
 
