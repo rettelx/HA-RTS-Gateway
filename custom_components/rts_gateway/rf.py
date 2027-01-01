@@ -22,7 +22,10 @@ from homeassistant.exceptions import HomeAssistantError
 from rf_protocols import RadioFrequencyCommand
 
 from .const import (
+    CONF_REPEAT_COUNT,
+    CONF_TRANSMITTER_ID,
     DEFAULT_FRAME_REPEATS,
+    DEFAULT_REPEAT_COUNT,
     DEFAULT_STEP_SIZE,
     DOMAIN,
     RTS_FREQUENCY_HZ,
@@ -46,6 +49,32 @@ _LOGGER = logging.getLogger(__name__)
 # Margin added after a burst's computed air time before the transmitter is
 # considered free for the next command.
 TX_GAP_S = 0.2
+
+
+def validate_repeat_count(value: object) -> int:
+    """Return a validated outer burst repeat count (0, 1 or 2)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("repeat_count must be an integer from 0 to 2")
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError("repeat_count must be an integer from 0 to 2")
+    normalized = int(value)
+    if not 0 <= normalized <= 2:
+        raise ValueError("repeat_count must be an integer from 0 to 2")
+    return normalized
+
+
+@callback
+def get_repeat_count(hass: HomeAssistant, transmitter_id: str) -> int:
+    """Return the configured outer burst repeat count for a transmitter."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.data.get(CONF_TRANSMITTER_ID) != transmitter_id:
+            continue
+        value = entry.options.get(
+            CONF_REPEAT_COUNT,
+            entry.data.get(CONF_REPEAT_COUNT, DEFAULT_REPEAT_COUNT),
+        )
+        return validate_repeat_count(value)
+    return DEFAULT_REPEAT_COUNT
 
 
 @callback
@@ -113,8 +142,11 @@ def _build_command(
     protocol: SomfyProtocol,
     frame_repeats: int,
     step_size: int,
+    repeat_count: int | None = None,
 ) -> RadioFrequencyCommand:
     """Build the radio command object of a press."""
+    if repeat_count is not None:
+        repeat_count = validate_repeat_count(repeat_count)
     _validate_inputs(
         address, command, rolling_code, protocol, frame_repeats, step_size
     )
@@ -137,7 +169,10 @@ def _build_command(
             rolling_code,
             frame_repeats=frame_repeats,
         )
-    return build_command(address, command, rolling_code, frame_repeats)
+    command_obj = build_command(address, command, rolling_code, frame_repeats)
+    if repeat_count is not None:
+        command_obj.repeat_count = repeat_count
+    return command_obj
 
 
 def _air_time_s(command_obj: RadioFrequencyCommand) -> float:
@@ -153,20 +188,37 @@ def _air_time_s(command_obj: RadioFrequencyCommand) -> float:
 
 @callback
 def press_air_time_s(
+    hass: HomeAssistant,
+    transmitter_id: str,
     command: SomfyCommand,
     protocol: SomfyProtocol,
     frame_repeats: int,
     step_size: int = DEFAULT_STEP_SIZE,
+    repeat_count: int | None = None,
 ) -> float:
     """Return the on-air duration of a press, in seconds.
 
     The gateway transmits non-blocking: a press issued while another
     one is still on air queues behind it. The wizard uses this to
     wait a long PROG press out before showing the step whose
-    validation sends the next press.
+    validation sends the next press. The repeat count must match the
+    one used for transmission so timers and loopback windows stay aligned.
     """
+    effective_repeat_count = (
+        get_repeat_count(hass, transmitter_id)
+        if repeat_count is None
+        else validate_repeat_count(repeat_count)
+    )
     return _air_time_s(
-        _build_command(0, command, 0, protocol, frame_repeats, step_size)
+        _build_command(
+            0,
+            command,
+            0,
+            protocol,
+            frame_repeats,
+            step_size,
+            effective_repeat_count,
+        )
     )
 
 
@@ -189,6 +241,7 @@ async def async_send_command(
     protocol: SomfyProtocol = SomfyProtocol.RTS_56BIT,
     frame_repeats: int = DEFAULT_FRAME_REPEATS,
     step_size: int = DEFAULT_STEP_SIZE,
+    repeat_count: int | None = None,
 ) -> int:
     """Send a RTS command through a radio_frequency transmitter.
 
@@ -213,6 +266,11 @@ async def async_send_command(
     lower code aired after a higher one would be dropped by the motor's
     anti-replay window). Returns the rolling code used.
     """
+    effective_repeat_count = (
+        get_repeat_count(hass, transmitter_id)
+        if repeat_count is None
+        else validate_repeat_count(repeat_count)
+    )
     _validate_inputs(
         address, command, rolling_code, protocol, frame_repeats, step_size
     )
@@ -239,7 +297,13 @@ async def async_send_command(
             if rolling_code is None:
                 rolling_code = await _async_next_rolling_code(hass, address)
             command_obj = _build_command(
-                address, command, rolling_code, protocol, frame_repeats, step_size
+                address,
+                command,
+                rolling_code,
+                protocol,
+                frame_repeats,
+                step_size,
+                effective_repeat_count,
             )
             air_s = _air_time_s(command_obj)
             await rf_async_send_command(hass, transmitter_id, command_obj)

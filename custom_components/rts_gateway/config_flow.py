@@ -38,6 +38,7 @@ from .const import (
     CONF_NAME,
     CONF_OPEN_TIME_MS,
     CONF_PROTOCOL,
+    CONF_REPEAT_COUNT,
     CONF_SENSORS,
     CONF_SIMULATE_MY,
     CONF_STEP_SIZE,
@@ -53,6 +54,7 @@ from .const import (
     DEFAULT_ENABLE_RX,
     DEFAULT_FRAME_REPEATS,
     DEFAULT_OPEN_TIME_MS,
+    DEFAULT_REPEAT_COUNT,
     DEFAULT_STEP_SIZE,
     DEFAULT_TILT_STEP_PERCENT,
     DEFAULT_TILT_TIME_MS,
@@ -363,8 +365,13 @@ async def async_send_prog_press(
     transmitter_id: str,
     device: dict[str, Any],
     repeats: int,
+    repeat_count: int | None = None,
 ) -> None:
     """Send a PROG press of the given length on a device address."""
+    if repeat_count is None:
+        repeat_count = rf.get_repeat_count(hass, transmitter_id)
+    else:
+        repeat_count = rf.validate_repeat_count(repeat_count)
     address = int(device[CONF_ADDRESS])
     await rf.async_send_command(
         hass,
@@ -375,6 +382,7 @@ async def async_send_prog_press(
             device.get(CONF_PROTOCOL, SomfyProtocol.RTS_56BIT)
         ),
         frame_repeats=repeats,
+        repeat_count=repeat_count,
     )
 
 
@@ -382,6 +390,7 @@ async def async_hold_prog_press(
     hass: HomeAssistant,
     transmitter_id: str,
     device: dict[str, Any],
+    repeat_count: int | None = None,
 ) -> None:
     """Send the long PROG press and let it finish on air.
 
@@ -390,9 +399,27 @@ async def async_hold_prog_press(
     behind it and reach the motor seconds later. Holding here makes
     the next step appear once the air is free.
     """
+    if repeat_count is None:
+        repeat_count = rf.get_repeat_count(hass, transmitter_id)
+    else:
+        repeat_count = rf.validate_repeat_count(repeat_count)
     protocol = SomfyProtocol(device.get(CONF_PROTOCOL, SomfyProtocol.RTS_56BIT.value))
-    await async_send_prog_press(hass, transmitter_id, device, PROG_MODE_REPEATS)
-    await asyncio.sleep(rf.press_air_time_s(SomfyCommand.PROG, protocol, PROG_MODE_REPEATS))
+    await async_send_prog_press(
+        hass,
+        transmitter_id,
+        device,
+        PROG_MODE_REPEATS,
+        repeat_count=repeat_count,
+    )
+    air_time = rf.press_air_time_s(
+        hass,
+        transmitter_id,
+        SomfyCommand.PROG,
+        protocol,
+        PROG_MODE_REPEATS,
+        repeat_count=repeat_count,
+    )
+    await asyncio.sleep(air_time)
 
 
 def group_member_options(
@@ -555,6 +582,7 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the flow."""
         self._transmitter_id: str | None = None
+        self._repeat_count = DEFAULT_REPEAT_COUNT
         self._devices: list[dict[str, Any]] = []
         self._sensors: list[dict[str, Any]] = []
         self._pending_device: dict[str, Any] | None = None
@@ -579,6 +607,9 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_transmitters")
 
         if user_input is not None:
+            self._repeat_count = rf.validate_repeat_count(
+                user_input.get(CONF_REPEAT_COUNT, self._repeat_count)
+            )
             self._transmitter_id = user_input[CONF_TRANSMITTER_ID]
             # The dropdown filters used transmitters, but a direct
             # submission (or a race between two flows) must abort too.
@@ -605,7 +636,15 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
                             options=transmitters,
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
-                    )
+                    ),
+                    vol.Optional(
+                        CONF_REPEAT_COUNT, default=self._repeat_count
+                    ): vol.All(
+                        selector.NumberSelector(
+                            selector.NumberSelectorConfig(min=0, max=2, step=1)
+                        ),
+                        rf.validate_repeat_count,
+                    ),
                 }
             ),
         )
@@ -643,7 +682,13 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
                 {**s, CONF_TRANSMITTER_ID: new_transmitter}
                 for s in entry.data.get(CONF_SENSORS, [])
             ]
-            return self.async_update_and_abort(entry, data=data)
+            options = dict(entry.options)
+            if new_transmitter != current:
+                data[CONF_REPEAT_COUNT] = DEFAULT_REPEAT_COUNT
+                options.pop(CONF_REPEAT_COUNT, None)
+            return self.async_update_and_abort(
+                entry, data=data, options=options
+            )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=vol.Schema(
@@ -681,6 +726,7 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             data={
                 CONF_TRANSMITTER_ID: self._transmitter_id,
                 CONF_ENABLE_RX: DEFAULT_ENABLE_RX,
+                CONF_REPEAT_COUNT: self._repeat_count,
                 "devices": self._devices,
                 "sensors": self._sensors,
             },
@@ -900,7 +946,11 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             if user_input.get("jogged"):
                 try:
                     await async_send_prog_press(
-                        self.hass, transmitter, group, DEFAULT_FRAME_REPEATS
+                        self.hass,
+                        transmitter,
+                        group,
+                        DEFAULT_FRAME_REPEATS,
+                        repeat_count=self._repeat_count,
                     )
                 except HomeAssistantError as err:
                     _LOGGER.warning("Group PROG transmission failed: %s", err)
@@ -914,7 +964,9 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             # held until the burst is done on air: the gateway queues
             # behind it, and the pairing press must not wait it out.
             try:
-                await async_hold_prog_press(self.hass, transmitter, member)
+                await async_hold_prog_press(
+                    self.hass, transmitter, member, repeat_count=self._repeat_count
+                )
             except HomeAssistantError as err:
                 _LOGGER.warning("Group PROG transmission failed: %s", err)
                 errors["base"] = "transmission_failed"
@@ -961,7 +1013,11 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
             # Resend the group PROG press for a new confirmation.
             try:
                 await async_send_prog_press(
-                    self.hass, transmitter, group, DEFAULT_FRAME_REPEATS
+                    self.hass,
+                    transmitter,
+                    group,
+                    DEFAULT_FRAME_REPEATS,
+                    repeat_count=self._repeat_count,
                 )
             except HomeAssistantError as err:
                 _LOGGER.warning("Group PROG transmission failed: %s", err)
@@ -1020,6 +1076,7 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
                             CONF_PROTOCOL, SomfyProtocol.RTS_56BIT
                         )
                     ),
+                    repeat_count=self._repeat_count,
                 )
                 return await self.async_step_pair_result()
             except HomeAssistantError as err:
@@ -1074,6 +1131,7 @@ class SomfyRTSOptionsFlow(OptionsFlow):
 
     def __init__(self) -> None:
         """Initialize the flow."""
+        self._repeat_count: int | None = None
         self._edited_devices: list[dict[str, Any]] | None = None
         self._edit_index: int | None = None
         self._add_remote_index: int | None = None
@@ -1127,10 +1185,18 @@ class SomfyRTSOptionsFlow(OptionsFlow):
     async def async_step_general(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """General settings (RX handling)."""
+        """General settings (RX handling and RF burst repeats)."""
+        current_repeat_count = self.config_entry.options.get(
+            CONF_REPEAT_COUNT,
+            self.config_entry.data.get(CONF_REPEAT_COUNT, DEFAULT_REPEAT_COUNT),
+        )
         if user_input is not None:
             self._apply_edits()
-            return self.async_create_entry(title="", data=user_input)
+            data = dict(user_input)
+            data[CONF_REPEAT_COUNT] = rf.validate_repeat_count(
+                data.get(CONF_REPEAT_COUNT, current_repeat_count)
+            )
+            return self.async_create_entry(title="", data=data)
 
         current = self.config_entry.options.get(
             CONF_ENABLE_RX,
@@ -1139,7 +1205,17 @@ class SomfyRTSOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="general",
             data_schema=vol.Schema(
-                {vol.Optional(CONF_ENABLE_RX, default=current): bool}
+                {
+                    vol.Optional(CONF_ENABLE_RX, default=current): bool,
+                    vol.Optional(
+                        CONF_REPEAT_COUNT, default=current_repeat_count
+                    ): vol.All(
+                        selector.NumberSelector(
+                            selector.NumberSelectorConfig(min=0, max=2, step=1)
+                        ),
+                        rf.validate_repeat_count,
+                    ),
+                }
             ),
         )
 
@@ -1887,7 +1963,11 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             if user_input.get("jogged"):
                 try:
                     await async_send_prog_press(
-                        self.hass, transmitter, group, DEFAULT_FRAME_REPEATS
+                        self.hass,
+                        transmitter,
+                        group,
+                        DEFAULT_FRAME_REPEATS,
+                        repeat_count=self._repeat_count,
                     )
                 except HomeAssistantError as err:
                     _LOGGER.warning("Group PROG transmission failed: %s", err)
@@ -1901,7 +1981,9 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             # held until the burst is done on air: the gateway queues
             # behind it, and the pairing press must not wait it out.
             try:
-                await async_hold_prog_press(self.hass, transmitter, member)
+                await async_hold_prog_press(
+                    self.hass, transmitter, member, repeat_count=self._repeat_count
+                )
             except HomeAssistantError as err:
                 _LOGGER.warning("Group PROG transmission failed: %s", err)
                 errors["base"] = "transmission_failed"
@@ -1966,7 +2048,11 @@ class SomfyRTSOptionsFlow(OptionsFlow):
             # Resend the group PROG press for a new confirmation.
             try:
                 await async_send_prog_press(
-                    self.hass, transmitter, group, DEFAULT_FRAME_REPEATS
+                    self.hass,
+                    transmitter,
+                    group,
+                    DEFAULT_FRAME_REPEATS,
+                    repeat_count=self._repeat_count,
                 )
             except HomeAssistantError as err:
                 _LOGGER.warning("Group PROG transmission failed: %s", err)
@@ -2174,10 +2260,16 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                 {**s, CONF_TRANSMITTER_ID: new_transmitter}
                 for s in entry.data.get(CONF_SENSORS, [])
             ]
-            if entry.data != data:
+            entry_options = dict(entry.options or {})
+            if new_transmitter != current:
+                data[CONF_REPEAT_COUNT] = DEFAULT_REPEAT_COUNT
+                entry_options.pop(CONF_REPEAT_COUNT, None)
+            if entry.data != data or entry_options != entry.options:
                 request_entry_reload(entry)
-            self.hass.config_entries.async_update_entry(entry, data=data)
-            return self.async_create_entry(title="", data=dict(entry.options or {}))
+            self.hass.config_entries.async_update_entry(
+                entry, data=data, options=entry_options
+            )
+            return self.async_create_entry(title="", data=entry_options)
 
         # One entry per transmitter: exclude the transmitters already
         # used by other entries (the current one keeps its own).

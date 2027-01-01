@@ -80,6 +80,8 @@ def test_user_step_shows_form(hass, fake_rf):
         result = await flow.async_step_user(None)
         assert result["type"] == "form"
         assert result["step_id"] == "user"
+        keys = {key.schema: key for key in result["data_schema"].schema}
+        assert keys["repeat_count"].default() == 2
 
     asyncio.run(scenario())
 
@@ -383,9 +385,11 @@ def test_reconfigure_changes_transmitter(hass, fake_rf):
         entry = FakeConfigEntry(
             data={
                 "transmitter_id": TRANSMITTER,
+                "repeat_count": 0,
                 "devices": [make_device()],
                 "sensors": [],
-            }
+            },
+            options={"repeat_count": 0, "enable_rx": False},
         )
         hass.config_entries.entries.append(entry)
 
@@ -402,8 +406,12 @@ def test_reconfigure_changes_transmitter(hass, fake_rf):
         )
         assert result["type"] == "abort"
         assert result["reason"] == "reconfigure_successful"
-        data = hass.config_entries.updated[-1][1]["data"]
+        updated = hass.config_entries.updated[-1][1]
+        data = updated["data"]
         assert data["transmitter_id"] == "radio_frequency.other_radio"
+        assert data["repeat_count"] == 2
+        assert updated["options"] == {"enable_rx": False}
+        assert entry.options == {"enable_rx": False}
         assert (
             data["devices"][0]["transmitter_id"]
             == "radio_frequency.other_radio"
@@ -469,6 +477,7 @@ def test_full_flow(hass, fake_rf, flow):
         # Send the pairing command.
         result = await flow.async_step_pair({})
         assert fake_rf.sent[-1]["command"] == SomfyCommand.PROG.value
+        assert fake_rf.sent[-1]["repeat_count"] == 2
         assert result["step_id"] == "pair_result"
 
         # Confirm the motor reacted.
@@ -491,6 +500,86 @@ def test_full_flow(hass, fake_rf, flow):
         assert data["devices"][0]["address"] == "00000001"
         assert data["sensors"][0]["address"] == "11112222"
         assert data["enable_rx"] is True
+        assert data["repeat_count"] == 2
+
+    asyncio.run(scenario())
+
+
+def test_initial_pairing_uses_repeat_count_override(flow, fake_rf):
+    """Le flow initial applique l'override avant même de créer l'entree."""
+    async def scenario():
+        result = await flow.async_step_user(
+            {"transmitter_id": TRANSMITTER, "repeat_count": 0}
+        )
+        assert result["type"] == "menu"
+        flow._pending_device = complete_device_input()
+
+        await flow.async_step_pair({})
+        assert fake_rf.sent[-1]["repeat_count"] == 0
+
+        result = await flow.async_step_done(None)
+        assert result["data"]["repeat_count"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_options_prog_uses_entry_repeat_count(hass, fake_rf, monkeypatch):
+    """Les PROG du flow Options utilisent la valeur effective de l'entree."""
+    async def scenario():
+        entry = FakeConfigEntry(
+            data={
+                "transmitter_id": TRANSMITTER,
+                "enable_rx": True,
+                "devices": [],
+                "sensors": [],
+            },
+            options={"repeat_count": 0},
+        )
+        hass.config_entries.entries.append(entry)
+        flow = SomfyRTSOptionsFlow()
+        flow.hass = hass
+        flow.handler = entry.entry_id
+        air_time_calls = []
+
+        def record_air_time(*args, **kwargs):
+            air_time_calls.append(kwargs)
+            return 0.0
+
+        monkeypatch.setattr(config_flow.rf, "press_air_time_s", record_air_time)
+        device = make_device()
+        flow._pending_device = device
+
+        result = await flow.async_step_pair({})
+        assert result["step_id"] == "pair_result"
+        assert fake_rf.sent[-1]["repeat_count"] == 0
+
+        await flow._async_hold_prog_press(device)
+        assert fake_rf.sent[-1]["repeat_count"] == 0
+        assert fake_rf.sent[-1]["repeats"] == PROG_MODE_REPEATS
+        assert air_time_calls[-1]["repeat_count"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_hold_prog_aligns_explicit_repeat_count_with_air_time(
+    hass, fake_rf, monkeypatch
+):
+    """Le long PROG transmet le meme override au TX et au calcul de duree."""
+    async def scenario():
+        air_time_calls = []
+
+        def record_air_time(*args, **kwargs):
+            air_time_calls.append(kwargs)
+            return 0.0
+
+        monkeypatch.setattr(config_flow.rf, "press_air_time_s", record_air_time)
+        await config_flow.async_hold_prog_press(
+            hass, TRANSMITTER, make_device(), repeat_count=0
+        )
+
+        assert fake_rf.sent[-1]["repeat_count"] == 0
+        assert fake_rf.sent[-1]["repeats"] == PROG_MODE_REPEATS
+        assert air_time_calls[-1]["repeat_count"] == 0
 
     asyncio.run(scenario())
 
@@ -641,10 +730,14 @@ def test_options_flow(hass, fake_rf):
         # Reglages generaux : defaut issus de l'entree.
         result = await flow.async_step_general(None)
         assert result["step_id"] == "general"
-        assert form_defaults(result["data_schema"])["enable_rx"] is True
-        result = await flow.async_step_general({"enable_rx": False})
+        defaults = form_defaults(result["data_schema"])
+        assert defaults["enable_rx"] is True
+        assert defaults["repeat_count"] == 2
+        result = await flow.async_step_general(
+            {"enable_rx": False, "repeat_count": 0}
+        )
         assert result["type"] == "create_entry"
-        assert result["data"] == {"enable_rx": False}
+        assert result["data"] == {"enable_rx": False, "repeat_count": 0}
 
     asyncio.run(scenario())
 
@@ -1216,9 +1309,11 @@ def test_change_transmitter(hass, fake_rf):
             data={
                 "transmitter_id": "radio_frequency.old_id",
                 "enable_rx": True,
+                "repeat_count": 0,
                 "devices": [make_device(transmitter_id="radio_frequency.old_id")],
                 "sensors": [{"name": "S", "address": "11112222", "transmitter_id": "radio_frequency.old_id"}],
             },
+            options={"repeat_count": 0, "enable_rx": False},
             runtime_data=make_runtime_data(),
         )
         hass.config_entries.entries.append(entry)
@@ -1238,6 +1333,9 @@ def test_change_transmitter(hass, fake_rf):
         })
         assert result["type"] == "create_entry"
         assert entry.data["transmitter_id"] == "radio_frequency.test_radio"
+        assert entry.data["repeat_count"] == 2
+        assert entry.options == {"enable_rx": False}
+        assert result["data"] == {"enable_rx": False}
         # Devices and sensors carry their own transmitter id: it must
         # follow, otherwise the entities keep transmitting on the old one.
         assert entry.data["devices"][0]["transmitter_id"] == "radio_frequency.test_radio"
@@ -2517,6 +2615,7 @@ def test_config_manage_group_member_wizard(hass, fake_rf, flow, monkeypatch):
     """Wizard d'ajout de membres (flux initial) : erreurs puis succes."""
     async def scenario():
         flow._transmitter_id = TRANSMITTER
+        flow._repeat_count = 0
         flow._devices = [
             _group_device(),
             make_device(name="Volet A", address="10000001"),
@@ -2571,6 +2670,7 @@ def test_config_manage_group_member_wizard(hass, fake_rf, flow, monkeypatch):
             (10000002, PROG_MODE_REPEATS),  # formulaire membre B
             (1500000, 3),  # PROG groupe, membre B
         ]
+        assert all(f["repeat_count"] == 0 for f in fake_rf.sent)
 
     asyncio.run(scenario())
 

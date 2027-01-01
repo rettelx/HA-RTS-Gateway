@@ -8,7 +8,11 @@
         "title": "📡 Configuration RTS",
         "description": "Sélectionnez l'émetteur RF à utiliser pour vos appareils RTS.",
         "data": {
-          "transmitter_id": "Émetteur RF"
+          "transmitter_id": "Émetteur RF",
+          "repeat_count": "Répétitions du burst complet (0-2)"
+        },
+        "data_description": {
+          "repeat_count": "Passages supplémentaires du burst complet pour les commandes 56 bits : 0 envoie un burst, 1 en envoie deux et 2 en envoie trois (défaut). Des valeurs plus basses réduisent la taille des paquets et le temps d'émission, mais peuvent réduire la fiabilité."
         }
       },
       "menu": {
@@ -137,7 +141,7 @@
       },
       "reconfigure": {
         "title": "🔄 Reconfigurer RTS",
-        "description": "Émetteur actuel : {transmitter}\n\nSélectionner l'émetteur RF à utiliser désormais. Tous les appareils et capteurs de cette entrée suivront.",
+        "description": "Émetteur actuel : {transmitter}\n\nSélectionner l'émetteur RF à utiliser désormais. Tous les appareils et capteurs de cette entrée suivront. Le changement d'émetteur réinitialise le nombre de répétitions à 2.",
         "data": {
           "transmitter_id": "Émetteur RF"
         }
@@ -219,10 +223,12 @@
       "general": {
         "title": "🛠️ Réglages généraux",
         "data": {
-          "enable_rx": "Mettre à jour l'état depuis les télécommandes physiques"
+          "enable_rx": "Mettre à jour l'état depuis les télécommandes physiques",
+          "repeat_count": "Répétitions du burst complet (0-2)"
         },
         "data_description": {
-          "enable_rx": "Écouter le récepteur de la passerelle pour suivre les télécommandes physiques."
+          "enable_rx": "Écouter le récepteur de la passerelle pour suivre les télécommandes physiques.",
+          "repeat_count": "Passages supplémentaires du burst complet pour les commandes 56 bits : 0 envoie un burst, 1 en envoie deux et 2 en envoie trois (défaut). Des valeurs plus basses réduisent la taille des paquets et le temps d'émission, mais peuvent réduire la fiabilité."
         }
       },
       "edit_device": {
@@ -303,7 +309,7 @@
       },
       "transmitter": {
         "title": "📡 Émetteur RF",
-        "description": "L'entité émetteur RF utilisée pour envoyer les commandes.",
+        "description": "L'entité émetteur RF utilisée pour envoyer les commandes. Le changement d'émetteur réinitialise le nombre de répétitions à 2.",
         "data": {
           "transmitter_id": "Émetteur RF"
         }

@@ -8,7 +8,11 @@
         "title": "📡 RTS Setup",
         "description": "Select the RF transmitter to use for your RTS devices.",
         "data": {
-          "transmitter_id": "RF transmitter"
+          "transmitter_id": "RF transmitter",
+          "repeat_count": "Complete burst repeat count (0-2)"
+        },
+        "data_description": {
+          "repeat_count": "Additional complete burst transmissions for 56-bit commands: 0 sends one burst, 1 sends two, and 2 sends three (default). Lower values reduce packet size and air time, but may reduce reliability."
         }
       },
       "menu": {
@@ -137,7 +141,7 @@
       },
       "reconfigure": {
         "title": "🔄 Reconfigure RTS",
-        "description": "Current transmitter: {transmitter}\n\nSelect the RF transmitter to use from now on. Every device and sensor of this entry will follow.",
+        "description": "Current transmitter: {transmitter}\n\nSelect the RF transmitter to use from now on. Every device and sensor of this entry will follow. Changing the transmitter resets the repeat count to 2.",
         "data": {
           "transmitter_id": "RF transmitter"
         }
@@ -219,10 +223,12 @@
       "general": {
         "title": "🛠️ General Settings",
         "data": {
-          "enable_rx": "Update state from physical remotes"
+          "enable_rx": "Update state from physical remotes",
+          "repeat_count": "Complete burst repeat count (0-2)"
         },
         "data_description": {
-          "enable_rx": "Listen to the gateway receiver to follow physical remotes."
+          "enable_rx": "Listen to the gateway receiver to follow physical remotes.",
+          "repeat_count": "Additional complete burst transmissions for 56-bit commands: 0 sends one burst, 1 sends two, and 2 sends three (default). Lower values reduce packet size and air time, but may reduce reliability."
         }
       },
       "edit_device": {
@@ -303,7 +309,7 @@
       },
       "transmitter": {
         "title": "📡 RF Transmitter",
-        "description": "The RF transmitter entity used to send the commands.",
+        "description": "The RF transmitter entity used to send the commands. Changing the transmitter resets the repeat count to 2.",
         "data": {
           "transmitter_id": "RF transmitter"
         }
