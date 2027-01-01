@@ -7,7 +7,8 @@ repeats).
 
 80-bit frames (``RTS_80BIT``: remotes with a step wheel such as Somfy
 Modulis/Situo, used for Venetian blind tilt) are not covered by
-rf-protocols, so this module implements a compatible encoder:
+rf-protocols, so this module implements a local encoder whose hardware
+compatibility is not yet proven:
 
 * frame = the standard 56-bit frame plus 3 extension bytes that are NOT
   obfuscated; byte 7 acts as a repeat counter,
@@ -15,12 +16,19 @@ rf-protocols, so this module implements a compatible encoder:
 * TX preamble: 12 hardware sync pulses (24 mark/space runs) on the first
   frame after the wake-up pulse, 14 pulses (28 runs) on repeats;
   inter-frame silence reduced to 15055 us (30415 - 24 * 640),
-* RX: a frame is 80-bit when it carries 12-13 hw-sync runs (6 pulses,
-  real step-wheel remotes) or more than 17 runs (our own 24/28-run TX).
+* RX: a frame is 80-bit when it carries 12-13 hw-sync runs (the compact
+  12/6 form used by the reference firmware) or more than 17 runs (our own
+  24/28-run TX). Acceptance of real step-wheel remotes still needs captures.
+
+The reference's active TX path uses 12/6 sync pulses rather than the local
+12/14 path; that divergence is unresolved. Independent byte-exact UP/STOP
+vectors cover the frame format, including the logical STOP extension 0xF1
+(``b8=0x2F`` and high nibble ``0xF0`` in ``b9``), but are not hardware
+acceptance captures.
 
 ``decode_timings`` is the production RX path: it decodes the raw OOK
-timings forwarded by the gateway's ``radio_frequency`` receiver entity,
-for both frame lengths, and is tested against the encoder output.
+timings forwarded by the gateway's ``radio_frequency`` receiver entity
+for both frame lengths. Round-trip tests alone do not prove compatibility.
 """
 
 from __future__ import annotations
@@ -31,7 +39,7 @@ from rf_protocols.codes.somfy.rts import SomfyRTSButton
 from rf_protocols.commands.ook import OOKCommand
 from rf_protocols.commands.somfy_rts import SomfyRTSCommand
 
-from ..const import RTS_FREQUENCY_HZ, SomfyCommand
+from ..const import RTS_FREQUENCY_HZ, SomfyCommand, SomfyProtocol
 
 # =============================================================================
 # RTS button nibbles (control byte high nibble)
@@ -56,13 +64,19 @@ CMD_STEP_UP = 0x8B
 CMD_FAVORITE = 0xC1
 CMD_STOP = 0xF1
 
-COMMAND_TO_BUTTON: dict[SomfyCommand, SomfyRTSButton] = {
+COMMAND_TO_BUTTON: dict[SomfyCommand, int] = {
     # The MY button stops the motor, so STOP maps to MY.
-    SomfyCommand.MY: SomfyRTSButton.MY,
-    SomfyCommand.STOP: SomfyRTSButton.MY,
-    SomfyCommand.UP: SomfyRTSButton.UP,
-    SomfyCommand.DOWN: SomfyRTSButton.DOWN,
-    SomfyCommand.PROG: SomfyRTSButton.PROG,
+    SomfyCommand.MY: SomfyRTSButton.MY.value,
+    SomfyCommand.STOP: SomfyRTSButton.MY.value,
+    SomfyCommand.UP: SomfyRTSButton.UP.value,
+    SomfyCommand.DOWN: SomfyRTSButton.DOWN.value,
+    SomfyCommand.PROG: SomfyRTSButton.PROG.value,
+    SomfyCommand.FLAG: BUTTON_FLAG,
+    SomfyCommand.SUN_FLAG: BUTTON_SUN_FLAG,
+    SomfyCommand.TOGGLE: BUTTON_TOGGLE,
+    # Sensor state travels in the rolling-code field; the service passes
+    # that payload explicitly and never consumes a rolling counter.
+    SomfyCommand.SENSOR: BUTTON_SENSOR,
 }
 
 BUTTON_TO_COMMAND: dict[int, SomfyCommand] = {
@@ -76,6 +90,9 @@ BUTTON_TO_COMMAND: dict[int, SomfyCommand] = {
     BUTTON_UP_DOWN: SomfyCommand.STOP,
     BUTTON_MY_UP_DOWN: SomfyCommand.STOP,
     BUTTON_PROG: SomfyCommand.PROG,
+    BUTTON_SUN_FLAG: SomfyCommand.SUN_FLAG,
+    BUTTON_FLAG: SomfyCommand.FLAG,
+    BUTTON_TOGGLE: SomfyCommand.TOGGLE,
     BUTTON_STEP: SomfyCommand.STEP_DOWN,
     BUTTON_SENSOR: SomfyCommand.SENSOR,
     CMD_STEP_UP: SomfyCommand.STEP_UP,
@@ -114,6 +131,88 @@ EXT_BYTES = 3
 EXT_B7_BASE = 196
 EXT_B7_STEP = 4
 EXT_B7_STEP_CMDS = 132
+EXT_B7_STOP_REPEAT = 132
+
+# RTS encryption keys accepted by the receiver. The local TX encoder keeps
+# its existing fixed key; accepting the reference's key range on RX does not
+# change any transmission timing or key.
+ENC_KEY_MIN = 0xA0
+ENC_KEY_MAX = 0xAF
+TOGGLE_ENC_KEY = 0xA4
+MAX_FRAME_REPEATS = 50
+
+SUPPORTED_80BIT_COMMANDS = frozenset(
+    {
+        SomfyCommand.UP,
+        SomfyCommand.DOWN,
+        SomfyCommand.MY,
+        SomfyCommand.STOP,
+        SomfyCommand.PROG,
+        SomfyCommand.STEP_UP,
+        SomfyCommand.STEP_DOWN,
+    }
+)
+
+
+def _integer(value: object, name: str) -> int:
+    """Return an integer input, rejecting bools and implicit coercions."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer")
+    return value
+
+
+def validate_address(address: object) -> int:
+    """Validate the numeric 24-bit address domain used by the codec."""
+    value = _integer(address, "Address")
+    if not 0 <= value <= 0xFFFFFF:
+        raise ValueError(f"Address {value} out of 24-bit range")
+    return value
+
+
+def validate_rolling_code(rolling_code: object) -> int:
+    """Validate the numeric 16-bit rolling-code/payload domain."""
+    value = _integer(rolling_code, "Rolling code")
+    if not 0 <= value <= 0xFFFF:
+        raise ValueError(f"Rolling code {value} out of 16-bit range")
+    return value
+
+
+def validate_step_size(step_size: object) -> int:
+    """Validate the 7-bit wheel step domain."""
+    value = _integer(step_size, "Step size")
+    if not 0 <= value <= 0x7F:
+        raise ValueError(f"Step size {value} out of 7-bit range")
+    return value
+
+
+def validate_frame_repeats(frame_repeats: object) -> int:
+    """Bound direct codec callers as well as service-schema callers."""
+    value = _integer(frame_repeats, "Frame repeats")
+    if not 0 <= value <= MAX_FRAME_REPEATS:
+        raise ValueError(
+            f"Frame repeats {value} out of range 0-{MAX_FRAME_REPEATS}"
+        )
+    return value
+
+
+def validate_command(
+    command: object, protocol: object
+) -> None:
+    """Reject unknown commands and protocol-incompatible combinations."""
+    if not isinstance(command, SomfyCommand):
+        raise ValueError(f"Unknown RTS command {command!r}")
+    if not isinstance(protocol, SomfyProtocol):
+        raise ValueError(f"Unknown RTS protocol {protocol!r}")
+    if protocol == SomfyProtocol.RTS_56BIT:
+        if command in (SomfyCommand.STEP_UP, SomfyCommand.STEP_DOWN):
+            raise ValueError(f"Command {command.value} requires the 80-bit protocol")
+        if command not in COMMAND_TO_BUTTON:
+            raise ValueError(f"Command {command.value} is not supported by 56-bit RTS")
+    elif protocol == SomfyProtocol.RTS_80BIT:
+        if command not in SUPPORTED_80BIT_COMMANDS:
+            raise ValueError(f"Command {command.value} is not supported by 80-bit RTS")
+    else:
+        raise ValueError(f"Unknown RTS protocol {protocol!r}")
 
 
 def build_command(
@@ -123,15 +222,17 @@ def build_command(
     frame_repeats: int = 3,
 ) -> SomfyRTSCommand:
     """Build a native SomfyRTSCommand (56-bit RTS)."""
-    if not 0 <= address <= 0xFFFFFF:
-        raise ValueError(f"Address {address} out of 24-bit range")
-    if not 0 <= rolling_code <= 0xFFFF:
-        raise ValueError(f"Rolling code {rolling_code} out of 16-bit range")
-    button = COMMAND_TO_BUTTON[command]
+    address = validate_address(address)
+    rolling_code = validate_rolling_code(rolling_code)
+    frame_repeats = validate_frame_repeats(frame_repeats)
+    validate_command(command, SomfyProtocol.RTS_56BIT)
+    button = COMMAND_TO_BUTTON.get(command)
+    if button is None:
+        raise ValueError(f"Command {command!r} is not supported by 56-bit RTS")
     return SomfyRTSCommand(
         address=address,
         rolling_code=rolling_code,
-        button=button.value,
+        button=button,
         frame_repeats=frame_repeats,
     )
 
@@ -173,9 +274,10 @@ def _extension(command: SomfyCommand, repeat: int, step_size: int) -> tuple[int,
     """Return (ctrl_nibble, b7, b8, b9) for an 80-bit frame.
 
     ``repeat`` is the frame index in the burst (0 = first frame). The b7
-    repeat counter increases by 4 per repeated frame; the wrap
-    (``repeat -= 15`` past 255) matches the reference ``encode80Byte7``
-    of ESPSomfy-RTS byte for byte.
+    repeat counter increases by 4 per repeated frame for ordinary commands;
+    STOP uses its explicit reference extension and alternate repeat value.
+    The wrap (``repeat -= 15`` past 255) matches the reference
+    ``encode80Byte7`` of ESPSomfy-RTS byte for byte.
     """
     if command in (SomfyCommand.STEP_UP, SomfyCommand.STEP_DOWN):
         step = step_size if step_size > 0 else 1
@@ -186,15 +288,26 @@ def _extension(command: SomfyCommand, repeat: int, step_size: int) -> tuple[int,
         b9 = (step & 0x0F) << 4
         return ctrl, b7, b8, b9
 
+    if command == SomfyCommand.STOP:
+        # Reference 80-bit STOP extension (0xF1), distinct from plain MY.
+        # The first/repeat b7 values are explicit; no RF timing changes.
+        return (
+            BUTTON_MY,
+            EXT_B7_BASE if repeat == 0 else EXT_B7_STOP_REPEAT,
+            0x2F,
+            0xF0,
+        )
+
     if command == SomfyCommand.UP:
         ctrl, b8, b9 = BUTTON_UP, 0x20, 0x00
     elif command == SomfyCommand.DOWN:
         ctrl, b8, b9 = BUTTON_DOWN, 0x2C, 0x80
     elif command == SomfyCommand.PROG:
         ctrl, b8, b9 = BUTTON_PROG, 0x00, 0x10
-    else:
-        # MY / STOP
+    elif command == SomfyCommand.MY:
         ctrl, b8, b9 = BUTTON_MY, 0x00, 0x10
+    else:
+        raise ValueError(f"Command {command!r} is not supported by 80-bit RTS")
 
     b7 = EXT_B7_BASE
     r = repeat
@@ -245,12 +358,11 @@ def build_80bit_timings(
     frame_repeats: int = 3,
 ) -> list[int]:
     """Build the raw OOK timings of an 80-bit RTS transmission."""
-    if not 0 <= address <= 0xFFFFFF:
-        raise ValueError(f"Address {address} out of 24-bit range")
-    if not 0 <= rolling_code <= 0xFFFF:
-        raise ValueError(f"Rolling code {rolling_code} out of 16-bit range")
-    if not 0 <= step_size <= 0x7F:
-        raise ValueError(f"Step size {step_size} out of 7-bit range")
+    address = validate_address(address)
+    rolling_code = validate_rolling_code(rolling_code)
+    step_size = validate_step_size(step_size)
+    frame_repeats = validate_frame_repeats(frame_repeats)
+    validate_command(command, SomfyProtocol.RTS_80BIT)
 
     timings: list[int] = []
 
@@ -303,6 +415,7 @@ class RTSFrame:
     bits: int = FRAME_BITS
     step: int = 0
     command_code: int = 0
+    enc_key: int = 0
 
 
 def _within(duration: int, expected: int, tolerance_pct: int) -> bool:
@@ -358,8 +471,9 @@ def _bit_length_for_hw_runs(runs: int) -> int:
     """Map the hardware sync run count to the frame bit length.
 
     56-bit frames: 4 runs (first frame, 2 pulses) or 14 runs (repeats,
-    7 pulses). 80-bit frames: 12/13 runs (step-wheel remotes, 6 pulses)
-    or more than 17 runs (gateway TX: 24/28 runs).
+    7 pulses). 80-bit frames: 12/13 runs (the reference's compact 12/6
+    form) or more than 17 runs (gateway TX: 24/28 runs). Real-remote
+    acceptance still requires captures.
     """
     if runs <= 7:
         return FRAME_BITS
@@ -374,6 +488,10 @@ def _translate_control(control: int, frame: bytearray, bits: int) -> tuple[Somfy
     """Translate the control nibble into a command, applying 80-bit extensions."""
     if bits != FRAME_BITS_80:
         return BUTTON_TO_COMMAND.get(control), 0
+    if control == BUTTON_RTW_PROTO and frame[0] == TOGGLE_ENC_KEY:
+        # Only the key-aware 80-bit Toggle case is mapped. Other 0xF
+        # frames may be RTW/RTV and must remain unknown.
+        return SomfyCommand.TOGGLE, 0
     if control == BUTTON_MY:
         # MY extension: Stop (0xF1) / Favorite (0xC1) live in byte 8
         return BUTTON_TO_COMMAND.get(control | ((frame[8] & 0x0F) << 4)), 0
@@ -382,8 +500,7 @@ def _translate_control(control: int, frame: bytearray, bits: int) -> tuple[Somfy
         command = BUTTON_TO_COMMAND.get(control | ((frame[8] & 0x08) << 4))
         step = ((frame[8] & 0x07) << 4) | ((frame[9] & 0xF0) >> 4)
         return command, step
-    # 0xF with key 0xA4 is Toggle; RTW/RTV frames also use 0xF. Position
-    # semantics are unknown: leave the command unmapped.
+    # All other extension/control combinations remain explicitly unknown.
     return BUTTON_TO_COMMAND.get(control), 0
 
 
@@ -469,6 +586,19 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
         ):
             continue
 
+        enc_key = frame[0]
+        if not ENC_KEY_MIN <= enc_key <= ENC_KEY_MAX:
+            continue
+        try:
+            address = validate_address(
+                (frame[4] << 16) | (frame[5] << 8) | frame[6]
+            )
+            rolling_code = validate_rolling_code(
+                (frame[2] << 8) | frame[3]
+            )
+        except ValueError:
+            continue
+
         control = frame[1] >> 4
         command, step = _translate_control(control, frame, bits)
         # Command byte: raw control nibble, extended on 80-bit MY/Step frames.
@@ -479,12 +609,13 @@ def decode_timings(timings: list[int]) -> RTSFrame | None:
             elif control == STEP_CTRL:
                 command_code |= (frame[8] & 0x08) << 4
         return RTSFrame(
-            address=(frame[4] << 16) | (frame[5] << 8) | frame[6],
+            address=address,
             control=control,
-            rolling_code=(frame[2] << 8) | frame[3],
+            rolling_code=rolling_code,
             command=command,
             bits=bits,
             step=step,
             command_code=command_code,
+            enc_key=enc_key,
         )
     return None

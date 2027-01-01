@@ -69,6 +69,25 @@ def test_send_command_draws_rolling_code_inside_lock(hass, native_rf, monkeypatc
     asyncio_mod.run(scenario())
 
 
+def test_invalid_command_does_not_consume_counter(hass, native_rf):
+    from custom_components.rts_gateway.const import DOMAIN
+    from custom_components.rts_gateway.rolling_code import RollingCodeStore
+
+    async def scenario():
+        store = RollingCodeStore(hass)
+        hass.data.setdefault(DOMAIN, {})["rolling_codes"] = store
+        await store.async_set(424242, 10)
+
+        with pytest.raises(ValueError, match="requires the 80-bit"):
+            await rf.async_send_command(
+                hass, TRANSMITTER, 424242, SomfyCommand.STEP_UP
+            )
+        assert await store.async_get(424242) == 10
+        assert native_rf == []
+
+    asyncio.run(scenario())
+
+
 def test_send_command_stamps_loopback_deadline_and_free_at(
     hass, native_rf, monkeypatch
 ):
@@ -122,6 +141,33 @@ def test_send_56bit_command(hass, native_rf):
     assert frame.command == SomfyCommand.UP
     assert frame.rolling_code == 42
     assert frame.bits == 56
+
+
+def test_send_sensor_uses_payload_without_consuming_counter(hass, native_rf):
+    from custom_components.rts_gateway.const import DOMAIN
+    from custom_components.rts_gateway.rolling_code import RollingCodeStore
+
+    async def scenario():
+        store = RollingCodeStore(hass)
+        hass.data.setdefault(DOMAIN, {})["rolling_codes"] = store
+        await rf.async_send_command(
+            hass,
+            TRANSMITTER,
+            0x123456,
+            SomfyCommand.SENSOR,
+            rolling_code=0x03,
+            frame_repeats=0,
+        )
+        assert await store.async_get(0x123456) == 1
+
+    asyncio.run(scenario())
+    _, command = native_rf[0]
+    assert command.button == 0xE
+    frame = decode_timings(command.get_raw_timings())
+    assert frame is not None
+    assert frame.command == SomfyCommand.SENSOR
+    assert frame.rolling_code == 0x03
+    assert frame.address == 0x123456
 
 
 def test_send_80bit_command(hass, native_rf):

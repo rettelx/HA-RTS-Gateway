@@ -97,18 +97,33 @@ def no_rx_trackers(monkeypatch):
 
     intervals: list = []
     state_tracks: list = []
+    state_tracker_records: list[dict] = []
 
     def fake_interval(hass, action, interval):
         intervals.append(action)
         return lambda: None
 
     def fake_states(hass, entity_ids, action):
+        tracker = {
+            "entity_ids": list(entity_ids),
+            "action": action,
+            "active": True,
+        }
+        state_tracker_records.append(tracker)
         state_tracks.append((list(entity_ids), action))
-        return lambda: None
+
+        def unsubscribe():
+            tracker["active"] = False
+
+        return unsubscribe
 
     monkeypatch.setattr(rx_handler, "async_track_time_interval", fake_interval)
     monkeypatch.setattr(rx_handler, "async_track_state_change_event", fake_states)
-    return SimpleNamespace(intervals=intervals, state_tracks=state_tracks)
+    return SimpleNamespace(
+        intervals=intervals,
+        state_tracks=state_tracks,
+        state_tracker_records=state_tracker_records,
+    )
 
 
 @pytest.fixture

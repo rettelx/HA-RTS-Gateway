@@ -24,18 +24,23 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import rf
 from .availability import TransmitterAvailabilityMixin
 from .const import (
     CONF_ADDRESS,
     CONF_NAME,
     CONF_SENSORS,
     CONF_TRANSMITTER_ID,
+    DEFAULT_FRAME_REPEATS,
     DOMAIN,
     SENSOR_MODEL_LABELS,
     SENSOR_SUN_BIT,
     SENSOR_WIND_BIT,
+    SomfyCommand,
+    SomfyProtocol,
     localized_label,
 )
+from .protocols import validate_frame_repeats, validate_rolling_code
 
 # Radio actions are serialized per entity to avoid overlapping bursts.
 PARALLEL_UPDATES = 1
@@ -99,6 +104,8 @@ class SomfyRTSSensor(TransmitterAvailabilityMixin, BinarySensorEntity):
         self._attr_is_on = False
         self._last_payload: int | None = None
         self._last_rx_device: str | None = None
+        self._last_tx_payload: int | None = None
+        self._last_tx_device: str | None = None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -107,6 +114,8 @@ class SomfyRTSSensor(TransmitterAvailabilityMixin, BinarySensorEntity):
             "address": self._address,
             "last_payload": self._last_payload,
             "last_rx_device": self._last_rx_device,
+            "last_tx_payload": self._last_tx_payload,
+            "last_tx_device": self._last_tx_device,
         }
 
     async def async_added_to_hass(self) -> None:
@@ -121,12 +130,56 @@ class SomfyRTSSensor(TransmitterAvailabilityMixin, BinarySensorEntity):
         registry.pop((self._address_int, self._kind), None)
         await super().async_will_remove_from_hass()
 
+    def _apply_payload(
+        self, payload: int, device: str | None, *, from_tx: bool = False
+    ) -> None:
+        """Apply a sensor payload and record its RX or TX origin."""
+        wind, sun = parse_sensor_state(payload)
+        self._attr_is_on = wind if self._kind == KIND_WIND else sun
+        self._last_payload = payload
+        if from_tx:
+            self._last_tx_payload = payload
+            self._last_tx_device = self._transmitter_id
+        else:
+            self._last_rx_device = device
+        self.async_write_ha_state()
+
     def async_update_from_rx(self, payload: int, device: str | None) -> None:
         """Update the alarm from a received sensor frame."""
-        wind, sun = parse_sensor_state(payload)
-        state = wind if self._kind == KIND_WIND else sun
-        if state != self._attr_is_on or self._last_payload != payload:
-            self._attr_is_on = state
-        self._last_payload = payload
-        self._last_rx_device = device
-        self.async_write_ha_state()
+        self._apply_payload(payload, device)
+
+    def async_update_from_tx(self, payload: int) -> None:
+        """Update the local alarm after an accepted virtual-sensor TX."""
+        self._apply_payload(payload, None, from_tx=True)
+
+    def async_update_pair_from_tx(self, payload: int) -> None:
+        """Update both wind and sun entities belonging to this sensor."""
+        updated = False
+        for sensor in self._entry.runtime_data.sensors.values():
+            if sensor._address_int == self._address_int:
+                sensor.async_update_from_tx(payload)
+                updated = True
+        if not updated:
+            # Standalone users of the entity may not have run the registry
+            # lifecycle yet; never leave the calling entity stale.
+            self.async_update_from_tx(payload)
+
+    async def async_send_state(
+        self, payload: int, frame_repeats: int = DEFAULT_FRAME_REPEATS
+    ) -> None:
+        """Send a virtual sensor state without consuming a rolling code."""
+        payload = validate_rolling_code(payload)
+        frame_repeats = validate_frame_repeats(frame_repeats)
+        await rf.async_send_command(
+            self._hass,
+            self._transmitter_id,
+            self._address_int,
+            SomfyCommand.SENSOR,
+            rolling_code=payload,
+            protocol=SomfyProtocol.RTS_56BIT,
+            frame_repeats=frame_repeats,
+        )
+        # A single CC1101 cannot hear its own transmission. Reflect the
+        # accepted virtual state locally; any real RX loopback is filtered
+        # by rf's recent_tx marker and must not apply it a second time.
+        self.async_update_pair_from_tx(payload)

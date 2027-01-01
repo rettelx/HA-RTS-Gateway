@@ -162,6 +162,30 @@ def test_rx_updates(hass):
     assert entity.extra_state_attributes["last_rx_device"] == "remote"
 
 
+def test_rx_step_scales_brightness_and_zero_falls_back(hass):
+    entity = build_light(hass, brightness_step_percent=5, step_size=100)
+    entity._brightness = 100
+
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50)
+    assert entity.brightness == 106  # 12 * 50 / 100
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 0)
+    assert entity.brightness == 118  # configured 5% fallback = 12
+    entity.async_update_from_rx(SomfyCommand.STEP_DOWN, 3, "remote", 25)
+    assert entity.brightness == 115  # 12 * 25 / 100 = 3
+
+
+def test_rx_scaled_step_repeats_apply_once(hass):
+    entity = build_light(hass, brightness_step_percent=5, step_size=100)
+    entity._brightness = 100
+
+    for repeat in (1, 2, 3):
+        entity.async_update_from_rx(SomfyCommand.STEP_UP, 1, "remote", 50, repeat)
+    assert entity.brightness == 106
+
+    entity.async_update_from_rx(SomfyCommand.STEP_UP, 2, "remote", 50, 1)
+    assert entity.brightness == 112
+
+
 def test_update_linked_remotes(hass):
     """Regression: linked remote updates must work for lights too."""
     entity = build_light(hass, linked_remote_addresses=[])
@@ -217,6 +241,59 @@ def test_light_will_remove_cancels_dim(hass, fake_rf, no_timer):
         await asyncio.sleep(0)
         assert task.cancelled()
 
+
+    asyncio.run(scenario())
+
+
+def test_light_entity_id_change_rekeys_registry_and_allows_commands(
+    hass, fake_rf
+):
+    """Le renommage in-place réindexe la light sans figer ses commandes."""
+    async def scenario():
+        light = build_light(hass)
+        await light.async_added_to_hass()
+
+        light.entity_id = "light.renamed"
+        light.async_entity_id_changed("light.test")
+
+        registry = light._entry.runtime_data.entities
+        assert "light.test" not in registry
+        assert registry["light.renamed"] is light
+
+        light.async_write_ha_state.reset_mock()
+        await light.async_turn_on()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert light.is_on is True
+        light.async_write_ha_state.assert_called()
+
+        light.async_write_ha_state.reset_mock()
+        await light.async_turn_off()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert light.is_on is False
+        light.async_write_ha_state.assert_called()
+
+    asyncio.run(scenario())
+
+
+def test_light_entity_id_change_preserves_active_dim(hass):
+    """Le renommage in-place n'annule pas le dimming en cours."""
+    async def scenario():
+        light = build_light(hass)
+        await light.async_added_to_hass()
+        task = asyncio.ensure_future(asyncio.sleep(50))
+        light._dim_task = task
+
+        try:
+            light.entity_id = "light.renamed"
+            light.async_entity_id_changed("light.test")
+            await asyncio.sleep(0)
+
+            assert light._dim_task is task
+            assert not task.done()
+        finally:
+            light._cancel_dim_task()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     asyncio.run(scenario())
 

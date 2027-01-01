@@ -47,6 +47,9 @@ def test_get_used_addresses(hass):
     hass.config_entries.entries.append(other)
 
     assert address_manager.get_used_addresses(hass) == {1, 2, 3}
+    assert address_manager.get_used_addresses(hass, include_sensors=False) == {1, 2}
+    assert not address_manager.is_address_used(hass, "00000003", include_sensors=False)
+    assert address_manager.is_address_used(hass, "00000003")
 
 
 def test_is_address_used(hass):

@@ -53,6 +53,14 @@ def test_setup_creates_buttons_per_type(hass):
     }
 
 
+def test_setup_skips_one_button_favorite_actions(hass):
+    """One-button legacy configs do not expose unsupported MY actions."""
+    _, added = setup_button_entities(
+        hass, [make_device(device_type="garage1", my_position=50)]
+    )
+    assert added == []
+
+
 def test_my_and_recal_buttons_call_the_cover(hass, fake_rf, no_timer):
     devices = [make_device(address="12345678", my_position=30)]
     entry, added = setup_button_entities(hass, devices)

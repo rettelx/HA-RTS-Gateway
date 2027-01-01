@@ -26,6 +26,7 @@ from .const import (
     CONF_TRANSMITTER_ID,
     COVER_DEVICE_TYPES,
     DOMAIN,
+    ONE_BUTTON_DEVICE_TYPES,
     SomfyDeviceType,
 )
 from .cover import SomfyRTSCover
@@ -44,7 +45,10 @@ async def async_setup_entry(
     entities: list[ButtonEntity] = []
     for device in entry.data.get("devices", []):
         device_type = SomfyDeviceType(device.get(CONF_DEVICE_TYPE))
-        if device_type in COVER_DEVICE_TYPES:
+        if (
+            device_type in COVER_DEVICE_TYPES
+            and device_type not in ONE_BUTTON_DEVICE_TYPES
+        ):
             entities.append(SomfyRTSGotoMyButton(hass, entry, device))
             entities.append(SomfyRTSRecalibrateButton(hass, entry, device))
     async_add_entities(entities)

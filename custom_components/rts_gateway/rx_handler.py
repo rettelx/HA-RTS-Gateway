@@ -15,6 +15,7 @@ from functools import partial
 from typing import Any
 
 from homeassistant.components.radio_frequency import RadioFrequencyReceivedSignal
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -54,6 +55,8 @@ MIN_RTS_BURST_US = 50_000
 # Safety-net re-sync of the receiver subscriptions
 RESYNC_INTERVAL = timedelta(seconds=30)
 
+PressCommand = SomfyCommand | int
+
 
 class SomfyRTSRxHandler:
     """Dispatches received RTS frames to cover entities."""
@@ -65,8 +68,19 @@ class SomfyRTSRxHandler:
         self._subscriptions: dict[str, CALLBACK_TYPE] = {}
         self._unsub_states: CALLBACK_TYPE | None = None
         self._warned_no_receiver = False
-        self._last_frames: dict[tuple[int, int], float] = {}
-        self._press_counts: dict[tuple[int, int], int] = {}
+        # The logical command is part of the press identity. Raw synonyms
+        # (for example UP and MY+UP) have already been collapsed by the
+        # decoder, while distinct commands with the same rolling code must
+        # not suppress one another. Loopback uses a separate (address, code)
+        # key because recent_tx is stamped without command information.
+        self._last_frames: dict[tuple[int, int, PressCommand], float] = {}
+        self._press_counts: dict[tuple[int, int, PressCommand], int] = {}
+        self._receiver_last_frames: dict[
+            tuple[int, int, PressCommand, str], float
+        ] = {}
+        self._receiver_press_counts: dict[
+            tuple[int, int, PressCommand, str], int
+        ] = {}
         self._seen: dict[int, dict[str, Any]] = {}
         self._cleaned_up = False
 
@@ -97,7 +111,10 @@ class SomfyRTSRxHandler:
     def _handle_registry_updated(
         self, event: Event[EventEntityRegistryUpdatedData]
     ) -> None:
-        """Re-sync receiver subscriptions when the entity registry changes."""
+        """Re-sync subscriptions for radio_frequency registry changes only."""
+        entity_id = event.data.get("entity_id")
+        if entity_id is not None and not entity_id.startswith("radio_frequency."):
+            return
 
         # The registry event fires before the new entity joins the
         # radio_frequency component: sync now and once more, deferred.
@@ -114,26 +131,42 @@ class SomfyRTSRxHandler:
     def _handle_receiver_state_change(
         self, event: Event[EventStateChangedData]
     ) -> None:
-        """Resubscribe a receiver that (re)appeared.
+        """Update a subscription only when the receiver lifecycle changes.
 
-        An ESPHome entry reload destroys and recreates the entity objects
-        with the same entity IDs without any registry event; the state
-        written when the new entity is added is the only signal.
+        Timestamp and attribute updates happen for every received frame;
+        they must not churn the subscription. Appearance and a return from
+        unavailable/unknown are the relevant transitions. A removal is left
+        to the periodic sync so a same-id re-creation remains observable.
         """
-
-        if self._cleaned_up or event.data.get("new_state") is None:
+        if self._cleaned_up:
             return
         entity_id = event.data["entity_id"]
-        old = self._subscriptions.pop(entity_id, None)
-        if entity_id not in rf.get_receivers(self._hass):
-            # No longer a compatible receiver: drop the subscription
-            # instead of resubscribing to a dead entity.
-            if old is not None:
-                old()
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            # Keep the tracker until a sync confirms that the receiver
+            # vanished: ESPHome reloads remove then recreate the same id.
             return
-        if old is not None:
-            old()
-        self._subscribe(entity_id)
+
+        appeared = old_state is None
+        returned = (
+            old_state is not None
+            and old_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            and new_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+        )
+        if not (appeared or returned):
+            return
+
+        self._remove_subscription(entity_id)
+        if entity_id in rf.get_receivers(self._hass):
+            self._subscribe(entity_id)
+        self._track_receiver_states()
+
+    def _remove_subscription(self, receiver_id: str) -> None:
+        """Remove one receiver subscription if present."""
+        unsubscribe = self._subscriptions.pop(receiver_id, None)
+        if unsubscribe is not None:
+            unsubscribe()
 
     def _schedule_sync(self) -> None:
         """Defer a subscription sync to the next loop iteration if possible."""
@@ -154,7 +187,7 @@ class SomfyRTSRxHandler:
         current = set(rf.get_receivers(self._hass))
         for receiver_id in list(self._subscriptions):
             if receiver_id not in current:
-                self._subscriptions.pop(receiver_id)()
+                self._remove_subscription(receiver_id)
         for receiver_id in current:
             if receiver_id not in self._subscriptions:
                 self._subscribe(receiver_id)
@@ -250,35 +283,76 @@ class SomfyRTSRxHandler:
         step: int,
         bits: int = 56,
         command_code: int = 0,
+        enc_key: int = 0,
     ) -> None:
         """Forward a frame to all matching covers and fire an event."""
         now = time.monotonic()
 
         # Every RTS press is repeated on air several times with the same
-        # rolling code. The first frame fires the event; the repeats are
-        # only forwarded to the covers, with their count (long-press
-        # detection on timed tilt motors).
-        key = (address, rolling_code)
+        # rolling code. Count repeats per receiver, then expose only the
+        # logical maximum: simultaneous copies must not inflate a long
+        # press or cause another logical action.
+        # Unknown commands use their raw code as identity; known commands
+        # use the logical value so decoder synonyms still share a press.
+        command_key: PressCommand = (
+            command if command is not None else command_code
+        )
+        key = (address, rolling_code, command_key)
+        receiver_key = (address, rolling_code, command_key, device or "")
         last = self._last_frames.get(key)
-        if last is not None and now - last < RX_DUPLICATE_TTL:
-            repeat = self._press_counts.get(key, 1) + 1
-            self._press_counts[key] = repeat
-            # Sliding window: a long press (frames spanning more than
-            # RX_DUPLICATE_TTL on air) must not be re-counted as a new
-            # press. Safe: the key contains the rolling code, which
-            # changes on every new press.
-            self._last_frames[key] = now
+        new_press = last is None or now - last >= RX_DUPLICATE_TTL
+        previous_repeat = 0 if new_press else self._press_counts.get(key, 1)
+
+        if new_press:
+            receiver_repeat = 1
         else:
-            self._last_frames[key] = now
-            self._press_counts.pop(key, None)
-            repeat = 1
-            if len(self._last_frames) > 256:
-                self._last_frames = {
-                    k: t for k, t in self._last_frames.items() if now - t < RX_DUPLICATE_TTL
-                }
-                self._press_counts = {
-                    k: c for k, c in self._press_counts.items() if k in self._last_frames
-                }
+            receiver_last = self._receiver_last_frames.get(receiver_key)
+            if (
+                receiver_last is not None
+                and now - receiver_last < RX_DUPLICATE_TTL
+            ):
+                receiver_repeat = (
+                    self._receiver_press_counts.get(receiver_key, 1) + 1
+                )
+            else:
+                receiver_repeat = 1
+
+        # Sliding windows: a long press spanning more than the TTL must
+        # not be re-counted as a new press. The rolling code changes on
+        # every new press.
+        self._last_frames[key] = now
+        self._receiver_last_frames[receiver_key] = now
+        self._receiver_press_counts[receiver_key] = receiver_repeat
+        repeat = max(previous_repeat, receiver_repeat)
+        self._press_counts[key] = repeat
+        forward_to_entities = new_press or repeat > previous_repeat
+
+        if (
+            len(self._last_frames) > 256
+            or len(self._press_counts) > 256
+            or len(self._receiver_last_frames) > 256
+            or len(self._receiver_press_counts) > 256
+        ):
+            self._last_frames = {
+                k: t
+                for k, t in self._last_frames.items()
+                if now - t < RX_DUPLICATE_TTL
+            }
+            self._press_counts = {
+                k: c
+                for k, c in self._press_counts.items()
+                if k in self._last_frames
+            }
+            self._receiver_last_frames = {
+                k: t
+                for k, t in self._receiver_last_frames.items()
+                if now - t < RX_DUPLICATE_TTL
+            }
+            self._receiver_press_counts = {
+                k: c
+                for k, c in self._receiver_press_counts.items()
+                if k in self._receiver_last_frames
+            }
 
         recent_tx = self._hass.data.get(DOMAIN, {}).get("recent_tx", {})
         if len(recent_tx) > 256:
@@ -291,17 +365,30 @@ class SomfyRTSRxHandler:
         # press like a remote frame, but never forwarded to the entities.
         # recent_tx values are absolute loopback deadlines (stamped by
         # rf.async_send_command as now + air_time + TX_LOOPBACK_MARGIN_S).
-        sent_until = recent_tx.get(key)
+        # Deliberately do not include the logical command here: recent_tx
+        # is keyed by (address, rolling_code) in rf.async_send_command.
+        sent_until = recent_tx.get((address, rolling_code))
         is_loopback = sent_until is not None and now < sent_until
 
-        if repeat == 1:
+        if new_press:
             self._fire_frame_event(
                 address, command, rolling_code, device, step, bits,
                 command_code, source="gateway" if is_loopback else "remote",
+                enc_key=enc_key,
             )
-        if is_loopback:
+        if is_loopback or not forward_to_entities:
             return
-        if repeat == 1:
+        if command is None:
+            # Keep unknown frames observable on the event bus, but never
+            # pass None into entity logic where it could be misinterpreted.
+            _LOGGER.debug(
+                "Ignoring unsupported RTS command code=%s key=%s address=%d",
+                command_code,
+                enc_key,
+                address,
+            )
+            return
+        if new_press:
             self._seen[address] = {
                 "time": now,
                 "command": command.value if command is not None else "?",
@@ -350,6 +437,7 @@ class SomfyRTSRxHandler:
         bits: int,
         command_code: int,
         source: str,
+        enc_key: int = 0,
     ) -> None:
         """Fire a rts_gateway_frame event on the HA event bus."""
         self._hass.bus.async_fire(
@@ -358,6 +446,7 @@ class SomfyRTSRxHandler:
                 "address": address,
                 "command": command.value if command is not None else None,
                 "command_code": command_code,
+                "enc_key": enc_key,
                 "rolling_code": rolling_code,
                 "device": device,
                 "step": step,
@@ -386,4 +475,5 @@ class SomfyRTSRxHandler:
             frame.step,
             frame.bits,
             frame.command_code,
+            enc_key=frame.enc_key,
         )

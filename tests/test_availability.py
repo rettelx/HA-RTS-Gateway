@@ -70,6 +70,24 @@ def test_transmitter_reconnect_reenables_cover(hass, monkeypatch):
     assert entity.available is True
 
 
+def test_transmitter_unknown_reenables_cover(hass, monkeypatch):
+    """Unknown apres un redemarrage ne doit pas laisser le volet grise."""
+    actions = capture_tracker(monkeypatch)
+    hass.states.set(TRANSMITTER, SimpleNamespace(state="unavailable"))
+    _, entity = build_cover(hass)
+    asyncio.run(entity.async_added_to_hass())
+
+    assert len(actions) == 1
+    action = actions[0][1]
+    assert entity.available is False
+
+    hass.states.set(TRANSMITTER, SimpleNamespace(state="unknown"))
+    action(SimpleNamespace(data={}))
+
+    entity.async_write_ha_state.assert_called()
+    assert entity.available is True
+
+
 def test_button_subscribes_and_recovers(hass, monkeypatch):
     """Root cause des boutons grises : le bouton ne reecrit jamais son etat
     seul. Le mixin s'abonne a l'emetteur des son ajout -> le bouton redevient

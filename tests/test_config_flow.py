@@ -649,6 +649,34 @@ def test_options_flow(hass, fake_rf):
     asyncio.run(scenario())
 
 
+def test_options_noop_edit_does_not_request_reload(hass):
+    """Une persistance sans changement n'arme pas le prochain reload."""
+    async def scenario():
+        from conftest import make_runtime_data
+
+        entry = FakeConfigEntry(
+            data={
+                "transmitter_id": TRANSMITTER,
+                "enable_rx": True,
+                "devices": [make_device()],
+                "sensors": [],
+            },
+            runtime_data=make_runtime_data(),
+        )
+        hass.config_entries.entries.append(entry)
+        flow = SomfyRTSOptionsFlow()
+        flow.hass = hass
+        flow.handler = entry.entry_id
+        flow._edited_devices = [dict(d) for d in entry.data["devices"]]
+
+        flow._apply_edits()
+
+        assert hass.config_entries.updated == []
+        assert not getattr(entry.runtime_data, "reload_requested", False)
+
+    asyncio.run(scenario())
+
+
 def test_options_edit_device(hass, fake_rf):
     async def scenario():
         blind = make_device(
@@ -832,25 +860,28 @@ def test_add_roller_shutter_80bit_hides_tilt_fields(flow):
     asyncio.run(scenario())
 
 
-def test_add_garage1_hides_invert(flow):
-    """Le garage 1-bouton n'a pas de commandes montee/descente distinctes."""
+@pytest.mark.parametrize(
+    "device_type", ["garage1", "lgate1", "cgate1", "rgate1"]
+)
+def test_add_one_button_hides_favorite_and_shows_toggle(flow, device_type):
+    """One-button types expose only their cycle and display inversion."""
     async def scenario():
         result = await flow.async_step_add_device(
-            complete_device_input(device_type="garage1")
+            complete_device_input(device_type=device_type)
         )
         assert result["step_id"] == "device_options"
         defaults = form_defaults(result["data_schema"])
-        assert set(defaults) == {
-            "invert_position", "my_position",
-            "simulate_my", "stop_method",
-        }
+        assert set(defaults) == {"invert_position", "toggle_command"}
 
         result = await flow.async_step_device_options(
-            {"invert_position": False, "my_position": 50}
+            {"invert_position": False, "toggle_command": "UP"}
         )
         assert result["step_id"] == "pair"
-        # L'inversion de commandes reste desactivee meme si on la forcerait.
         assert flow._pending_device["invert"] is False
+        assert flow._pending_device["toggle_command"] == "UP"
+        assert flow._pending_device["my_position"] is None
+        assert flow._pending_device["simulate_my"] is True
+        assert flow._pending_device["stop_method"] == "my"
 
     asyncio.run(scenario())
 
@@ -1058,13 +1089,24 @@ class _FakeRxHandler:
 
 def test_add_remote_detection_flow(hass, fake_rf):
     async def scenario():
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from conftest import make_runtime_data
+
+        device = make_device()
+        entity = SimpleNamespace(
+            _address=device["address"],
+            async_update_linked_remotes=MagicMock(),
+        )
         entry = FakeConfigEntry(
             data={
                 "transmitter_id": TRANSMITTER,
                 "enable_rx": True,
-                "devices": [make_device()],
+                "devices": [device],
                 "sensors": [],
-            }
+            },
+            runtime_data=make_runtime_data(entities={"cover.test": entity}),
         )
         hass.config_entries.entries.append(entry)
         hass.data.setdefault(DOMAIN, {})["rx_handler"] = _FakeRxHandler(
@@ -1104,6 +1146,8 @@ def test_add_remote_detection_flow(hass, fake_rf):
         await flow.async_step_done(None)
         devices = hass.config_entries.updated[0][1]["data"]["devices"]
         assert devices[0]["linked_remote_addresses"] == ["07611744"]
+        entity.async_update_linked_remotes.assert_called_once_with(["07611744"])
+        assert not getattr(entry.runtime_data, "reload_requested", False)
 
     asyncio.run(scenario())
 
@@ -1166,13 +1210,16 @@ def test_add_remote_detection_requires_rx(hass, fake_rf):
 # =============================================================================
 def test_change_transmitter(hass, fake_rf):
     async def scenario():
+        from conftest import make_runtime_data
+
         entry = FakeConfigEntry(
             data={
                 "transmitter_id": "radio_frequency.old_id",
                 "enable_rx": True,
                 "devices": [make_device(transmitter_id="radio_frequency.old_id")],
                 "sensors": [{"name": "S", "address": "11112222", "transmitter_id": "radio_frequency.old_id"}],
-            }
+            },
+            runtime_data=make_runtime_data(),
         )
         hass.config_entries.entries.append(entry)
 
@@ -1196,6 +1243,7 @@ def test_change_transmitter(hass, fake_rf):
         assert entry.data["devices"][0]["transmitter_id"] == "radio_frequency.test_radio"
         assert entry.data["sensors"][0]["transmitter_id"] == "radio_frequency.test_radio"
         assert hass.config_entries.updated[-1][0] is entry
+        assert entry.runtime_data.reload_requested is True
 
     asyncio.run(scenario())
 
@@ -1592,13 +1640,23 @@ def test_options_remove_device_memory_forms(hass, fake_rf):
 def test_options_remove_remote(hass, fake_rf):
     """Dettacher une telecommande liee d'un appareil."""
     async def scenario():
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from conftest import make_runtime_data
+
+        device = make_device(
+            address="11111111",
+            linked_remote_addresses=["07611744", "03502923"],
+        )
+        entity = SimpleNamespace(
+            _address=device["address"],
+            async_update_linked_remotes=MagicMock(),
+        )
         entry = FakeConfigEntry(
             data={"transmitter_id": TRANSMITTER, "enable_rx": True,
-                  "sensors": [],
-                  "devices": [make_device(
-                      address="11111111",
-                      linked_remote_addresses=["07611744", "03502923"],
-                  )]}
+                  "sensors": [], "devices": [device]},
+            runtime_data=make_runtime_data(entities={"cover.test": entity}),
         )
         hass.config_entries.entries.append(entry)
 
@@ -1622,6 +1680,8 @@ def test_options_remove_remote(hass, fake_rf):
         await flow.async_step_done(None)
         devices = hass.config_entries.updated[0][1]["data"]["devices"]
         assert devices[0]["linked_remote_addresses"] == ["03502923"]
+        entity.async_update_linked_remotes.assert_called_once_with(["03502923"])
+        assert not getattr(entry.runtime_data, "reload_requested", False)
 
     asyncio.run(scenario())
 
@@ -1771,7 +1831,8 @@ def test_options_manage_group_members_toggle(hass, fake_rf):
         entities["cover.volet_2"].async_update_group_addresses.assert_called_once_with(
             ["1500000"]
         )
-        entities["cover.groupe"].async_write_ha_state.assert_called_once()
+        assert entities["cover.groupe"].async_write_ha_state.call_count == 2
+        assert not getattr(entry.runtime_data, "reload_requested", False)
 
     asyncio.run(scenario())
 
@@ -2172,7 +2233,10 @@ def test_device_type_labels_french(hass):
         device_type_options,
         step_add_group_schema,
     )
-    from custom_components.rts_gateway.const import COVER_DEVICE_TYPES
+    from custom_components.rts_gateway.const import (
+        COVER_DEVICE_TYPES,
+        ONE_BUTTON_DEVICE_TYPES,
+    )
 
     hass.config = SimpleNamespace(language="fr")
     options = device_type_options(hass)
@@ -2191,7 +2255,8 @@ def test_device_type_labels_french(hass):
     assert "Volet roulant" in group_labels
     assert "Portail" in group_labels
     assert "Prise On/Off" not in group_labels
-    assert len(group_labels) == len(COVER_DEVICE_TYPES)
+    assert len(group_labels) == len(COVER_DEVICE_TYPES) - len(ONE_BUTTON_DEVICE_TYPES)
+    assert "Porte de garage (télécommande 1 bouton)" not in group_labels
 
 
 def test_user_step_aborts_duplicate_transmitter(hass, fake_rf):
@@ -2539,3 +2604,25 @@ def test_duration_fields_accept_any_millisecond_value(hass):
     assert edit_steps["open_time_ms"] == 1
     assert edit_steps["close_time_ms"] == 1
     assert edit_steps["tilt_time_ms"] == 1
+
+
+def test_group_member_options_exclude_one_button():
+    from custom_components.rts_gateway.config_flow import group_member_options
+
+    devices = [
+        {
+            "name": "Normal",
+            "address": "10000001",
+            "device_type": "roller_shutter",
+            "invert_position": False,
+        },
+        {
+            "name": "Cycle",
+            "address": "10000002",
+            "device_type": "garage1",
+            "invert_position": False,
+        },
+    ]
+    options, current = group_member_options("1500000", devices)
+    assert [option["value"] for option in options] == ["0"]
+    assert current == []

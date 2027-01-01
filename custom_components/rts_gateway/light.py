@@ -27,7 +27,7 @@ from homeassistant.components.light import (
     LightEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -184,6 +184,15 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
             if self._supports_brightness and isinstance(brightness, (int, float)):
                 self._brightness = _clamp(int(brightness))
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Re-key the runtime registry after an in-place entity ID change."""
+        super().async_entity_id_changed(old_entity_id)
+        registry = self._entry.runtime_data.entities
+        if registry.get(old_entity_id) is self:
+            registry.pop(old_entity_id)
+        registry[self.entity_id] = self
+
     async def async_will_remove_from_hass(self) -> None:
         """Unregister the entity."""
         registry = self._entry.runtime_data.entities
@@ -255,6 +264,15 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
             self._attr_is_on = False
         self.async_write_ha_state()
 
+    def _rx_brightness_step(self, step: int) -> int:
+        """Estimate the brightness delta represented by a received step."""
+        configured = self._brightness_step * 255 // 100
+        if configured <= 0:
+            return 0
+        if step <= 0 or self._step_size <= 0:
+            return configured
+        return max(1, round(configured * step / self._step_size))
+
     def async_update_from_rx(
         self,
         command: SomfyCommand | None,
@@ -284,7 +302,7 @@ class SomfyRTSLight(TransmitterAvailabilityMixin, LightEntity, RestoreEntity):
                 SomfyCommand.STEP_DOWN,
             )
         ):
-            step_value = self._brightness_step * 255 // 100
+            step_value = self._rx_brightness_step(step)
             self._brightness = _clamp(
                 self._brightness
                 + (step_value if command == SomfyCommand.STEP_UP else -step_value)

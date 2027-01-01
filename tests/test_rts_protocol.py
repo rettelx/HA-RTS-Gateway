@@ -32,6 +32,60 @@ SW_SYNC_MARK_US = 4550
 HALF_BIT_US = 604
 
 
+def _encode_test_frame(plain: bytearray, bits: int, sync_pulses: int) -> list[int]:
+    """Encode a test frame independently of the production encoder."""
+    frame = bytearray(plain)
+    checksum = 0
+    for byte in frame[:7]:
+        checksum ^= byte ^ (byte >> 4)
+    frame[1] |= checksum & 0x0F
+    if bits == 80:
+        b7, b8, b9 = frame[7], frame[8], frame[9]
+        extension_checksum = (
+            ((b7 & 0xF0) >> 4)
+            ^ ((b8 & 0xF0) >> 4)
+            ^ ((b9 & 0xF0) >> 4)
+            ^ (b7 & 0x0F)
+            ^ (b8 & 0x0F)
+        ) & 0x0F
+        frame[9] = (b9 & 0xF0) | extension_checksum
+    for index in range(1, 7):
+        frame[index] ^= frame[index - 1]
+
+    return _timings_from_encoded_frame(frame, bits, sync_pulses)
+
+
+def _timings_from_encoded_frame(
+    frame: bytes | bytearray, bits: int, sync_pulses: int
+) -> list[int]:
+    """Manchester-encode already encoded bytes without changing them."""
+    timings = [2416, -2416] * sync_pulses + [4550, -604]
+    for bit in range(bits):
+        if (frame[bit // 8] >> (7 - bit % 8)) & 1:
+            timings += [-604, 604]
+        else:
+            timings += [604, -604]
+    timings += [-15055 if bits == 80 else -30415]
+    return timings
+
+
+def _plain_test_frame(key: int, control: int, bits: int) -> bytearray:
+    """Return a plain frame with deterministic address/code/extension."""
+    plain = bytearray(10 if bits == 80 else 7)
+    plain[0] = key
+    plain[1] = control << 4
+    plain[2] = 0x12
+    plain[3] = 0x34
+    plain[4] = 0x12
+    plain[5] = 0x34
+    plain[6] = 0x56
+    if bits == 80:
+        plain[7] = 196
+        plain[8] = 0
+        plain[9] = 0x10
+    return plain
+
+
 @pytest.mark.parametrize(
     ("command", "button", "address", "rolling_code"),
     [
@@ -448,3 +502,157 @@ def test_decode_rejects_short_hw_sync():
         SW_SYNC_MARK_US, -SW_SYNC_SPACE_US,  # synchro logicielle
     ] + [HALF_BIT_US, -HALF_BIT_US] * 8
     assert decode_timings(timings) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "button"),
+    [
+        (SomfyCommand.FLAG, 0xA),
+        (SomfyCommand.SUN_FLAG, 0x9),
+        (SomfyCommand.TOGGLE, 0xC),
+    ],
+)
+def test_explicit_56bit_command_mappings(command, button):
+    frame = decode_timings(
+        build_command(0x123456, command, 7).get_raw_timings()
+    )
+    assert frame is not None
+    assert frame.command == command
+    assert frame.control == button
+    assert frame.enc_key == 0xA7
+
+
+def test_toggle_decoding_is_key_aware():
+    from custom_components.rts_gateway.protocols import rts as rts_proto
+
+    frame = bytearray(10)
+    frame[0] = rts_proto.TOGGLE_ENC_KEY
+    assert rts_proto._translate_control(
+        rts_proto.BUTTON_RTW_PROTO, frame, rts_proto.FRAME_BITS_80
+    ) == (SomfyCommand.TOGGLE, 0)
+
+    frame[0] = 0xA7
+    assert rts_proto._translate_control(
+        rts_proto.BUTTON_RTW_PROTO, frame, rts_proto.FRAME_BITS_80
+    ) == (None, 0)
+    assert rts_proto._translate_control(
+        rts_proto.BUTTON_TOGGLE, frame, rts_proto.FRAME_BITS
+    ) == (SomfyCommand.TOGGLE, 0)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        SomfyCommand.SENSOR,
+        SomfyCommand.FLAG,
+        SomfyCommand.SUN_FLAG,
+        SomfyCommand.TOGGLE,
+    ],
+)
+def test_unvalidated_80bit_commands_are_rejected(command):
+    with pytest.raises(ValueError, match="not supported"):
+        build_80bit_timings(0x123456, command, 1)
+
+
+def test_unknown_commands_and_bad_repeats_are_rejected():
+    from custom_components.rts_gateway.const import SomfyProtocol
+    from custom_components.rts_gateway.protocols import (
+        validate_command,
+    )
+
+    with pytest.raises(ValueError, match="requires the 80-bit"):
+        build_command(0x123456, SomfyCommand.STEP_UP, 1)
+    with pytest.raises(ValueError):
+        validate_command("UP", SomfyProtocol.RTS_56BIT)
+    with pytest.raises(ValueError):
+        validate_command(SomfyCommand.UP, "rts_56bit")
+    with pytest.raises(ValueError):
+        build_command(0x123456, SomfyCommand.UP, 1, frame_repeats=51)
+    with pytest.raises(ValueError):
+        build_command(0x123456, SomfyCommand.UP, 1, frame_repeats=True)
+
+
+def test_numeric_validators_reject_malformed_inputs():
+    from custom_components.rts_gateway.protocols import (
+        validate_address,
+        validate_frame_repeats,
+        validate_rolling_code,
+        validate_step_size,
+    )
+
+    for validator, values in (
+        (validate_address, (-1, 0x1000000, True, 1.5, "1")),
+        (validate_rolling_code, (-1, 0x10000, False, 1.5, "1")),
+        (validate_step_size, (-1, 0x80, True, 1.5, "1")),
+        (validate_frame_repeats, (-1, 51, True, 1.5, "1")),
+    ):
+        for value in values:
+            with pytest.raises(ValueError):
+                validator(value)
+
+    # Existing configuration boundaries remain valid pending a deliberate
+    # reserved-address migration and hardware validation.
+    assert validate_address(0) == 0
+    assert validate_address(0xFFFFFF) == 0xFFFFFF
+    assert validate_rolling_code(0xFFFF) == 0xFFFF
+    assert validate_frame_repeats(0) == 0
+    assert validate_frame_repeats(50) == 50
+
+
+@pytest.mark.parametrize(("key", "valid"), [(0xA0, True), (0xA7, True), (0x85, False)])
+def test_decoder_validates_rts_key(key, valid):
+    timings = _encode_test_frame(_plain_test_frame(key, BUTTON_UP, 56), 56, 2)
+    frame = decode_timings(timings)
+    if not valid:
+        assert frame is None
+        return
+    assert frame is not None
+    assert frame.enc_key == key
+    assert frame.command == SomfyCommand.UP
+    assert frame.address == 0x123456
+    assert frame.rolling_code == 0x1234
+
+
+@pytest.mark.parametrize("key", [0xA4, 0xA7])
+def test_80bit_toggle_requires_the_toggle_key(key):
+    timings = _encode_test_frame(
+        _plain_test_frame(key, 0xF, 80), 80, 6
+    )
+    frame = decode_timings(timings)
+    assert frame is not None
+    assert frame.enc_key == key
+    assert frame.command == (
+        SomfyCommand.TOGGLE if key == 0xA4 else None
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "repeat", "expected"),
+    [
+        (SomfyCommand.UP, 0, "a7 88 88 8f 9d a9 ff c4 20 0a"),
+        (SomfyCommand.UP, 1, "a7 88 88 8f 9d a9 ff c8 20 06"),
+        (SomfyCommand.STOP, 0, "a7 bb bb bc ae 9a cc c4 2f fa"),
+        (SomfyCommand.STOP, 1, "a7 bb bb bc ae 9a cc 84 2f fe"),
+    ],
+)
+def test_independent_80bit_reference_vectors(command, repeat, expected):
+    """Byte-exact vectors from the pinned reference frame format.
+
+    Reference: rstrouse/ESPSomfy-RTS commit
+    eb75868adb92b3e6f5d3ead069f915d84a72efde. The rolling code 7 makes
+    its derived key 0xA0 | 7 equal to the local fixed 0xA7, isolating the
+    frame extension from the known key-policy divergence. These are
+    independent format vectors, not a hardware acceptance capture.
+    """
+    from custom_components.rts_gateway.protocols.rts import _build_80bit_frame
+
+    encoded = bytes.fromhex(expected)
+    assert bytes(_build_80bit_frame(0x123456, command, 7, repeat, 0)) == encoded
+
+    # Decode the expected bytes directly, not our encoder's output.
+    decoded = decode_timings(_timings_from_encoded_frame(encoded, 80, 6))
+    assert decoded is not None
+    assert decoded.command == command
+    assert decoded.address == 0x123456
+    assert decoded.rolling_code == 7
+    assert decoded.enc_key == 0xA7
