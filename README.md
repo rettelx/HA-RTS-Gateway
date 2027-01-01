@@ -329,6 +329,22 @@ services, one after the other.
 If you change the RF gateway, reconfigure the entry via the options
 flow → **Change RF transmitter**.
 
+#### Burst repeat count
+
+Each config entry manages one transmitter. For 56-bit commands,
+`repeat_count` controls additional complete burst transmissions: **0**
+sends one burst, **1** sends two, and **2** sends three (the default).
+Choose it during initial setup or under **Options → General settings**.
+Lower values reduce packet size and air time for packet-constrained
+transmitters such as the Broadlink RM4 Pro, but may reduce reliability.
+The 80-bit encoder is unaffected and remains at `repeat_count=0`.
+
+This setting does not change `frame_repeats`, which controls the copies
+inside each burst and the duration of long presses. Changing the
+transmitter resets `repeat_count` to **2**. Long PROG and group pairing
+can still exceed a transmitter's packet limit even at **0**, so validate
+those workflows on your hardware.
+
 #### Supported devices
 
 | HA platform | RTS devices |
@@ -690,7 +706,7 @@ python -m pip install -r requirements_test.txt
 ```
 
 ```bash
-python -m pytest tests/ -q                       # 504 tests
+python -m pytest tests/ -q                       # 514 tests
 python -m mypy custom_components/rts_gateway     # strict
 python -m ruff check tests custom_components/rts_gateway
 ```

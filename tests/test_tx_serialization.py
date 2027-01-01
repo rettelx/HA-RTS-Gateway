@@ -42,13 +42,29 @@ _BUTTON_TO_COMMAND = {
 _REAL_PRESS_AIR_TIME_S = rf.press_air_time_s  # before fixtures patch it
 
 
-def _real_air_s(command, protocol, frame_repeats, step_size=DEFAULT_STEP_SIZE):
+def _real_air_s(
+    hass,
+    transmitter_id,
+    command,
+    protocol,
+    frame_repeats,
+    step_size=DEFAULT_STEP_SIZE,
+    repeat_count=None,
+):
     """The real press_air_time_s (conftest patches it to 0).
 
     ``repeat_count`` is ADDITIONAL repeats; the ESPHome transmitter sends
     the burst repeat_count + 1 times in total, which is what the
     production code computes."""
-    return _REAL_PRESS_AIR_TIME_S(command, protocol, frame_repeats, step_size)
+    return _REAL_PRESS_AIR_TIME_S(
+        hass,
+        transmitter_id,
+        command,
+        protocol,
+        frame_repeats,
+        step_size,
+        repeat_count,
+    )
 
 
 def _build_members(hass, n=4):
@@ -103,7 +119,14 @@ def test_queued_bursts_do_not_clobber_set_position(
 
         async def fake_esp(hass_, transmitter_id, command_obj):
             command = _BUTTON_TO_COMMAND[command_obj.button]
-            air = _real_air_s(command, members[0]._protocol, command_obj.frame_repeats)
+            air = _real_air_s(
+                hass_,
+                transmitter_id,
+                command,
+                members[0]._protocol,
+                command_obj.frame_repeats,
+                repeat_count=command_obj.repeat_count,
+            )
             now = time.monotonic()
             start = max(now, air_end.get(transmitter_id, 0.0))
             air_end[transmitter_id] = start + air

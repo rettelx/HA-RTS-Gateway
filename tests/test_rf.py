@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from fakes import FakeConfigEntry
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.rts_gateway import rf
@@ -249,7 +250,7 @@ def test_step_size_is_limited_to_7_bits(hass, native_rf):
 _PRESS_AIR_TIME_S = rf.press_air_time_s
 
 
-def test_press_air_time_s():
+def test_press_air_time_s(hass):
     """Duree sur les airs : timings bruts x (repeat_count + 1).
 
     rf_protocols compte les passes SUPPLEMENTAIRES (repeat_count) et
@@ -259,6 +260,8 @@ def test_press_air_time_s():
     # 56-bit: SomfyRTSCommand a repeat_count=2 -> 3 passes du burst.
     assert round(
         _PRESS_AIR_TIME_S(
+            hass,
+            TRANSMITTER,
             SomfyCommand.PROG, SomfyProtocol.RTS_56BIT, PROG_MODE_REPEATS
         ),
         3,
@@ -266,10 +269,147 @@ def test_press_air_time_s():
     # 80-bit: OOKCommand repeat_count=0 -> 1 passe, timings complets.
     assert round(
         _PRESS_AIR_TIME_S(
+            hass,
+            TRANSMITTER,
             SomfyCommand.PROG, SomfyProtocol.RTS_80BIT, PROG_MODE_REPEATS
         ),
         3,
     ) == 3.595
     assert round(
-        _PRESS_AIR_TIME_S(SomfyCommand.PROG, SomfyProtocol.RTS_56BIT, 3), 3
+        _PRESS_AIR_TIME_S(
+            hass, TRANSMITTER, SomfyCommand.PROG, SomfyProtocol.RTS_56BIT, 3
+        ),
+        3,
     ) == 1.869
+
+
+@pytest.mark.parametrize(
+    ("repeat_count", "expected_air"),
+    [(0, 0.623), (1, 1.246), (2, 1.869)],
+)
+def test_repeat_count_option_controls_command_and_air_time(
+    hass, native_rf, repeat_count, expected_air
+):
+    """L'option de l'entree contrôle la commande et sa durée réelle."""
+    entry = FakeConfigEntry(
+        data={"transmitter_id": TRANSMITTER, "repeat_count": 2},
+        options={"repeat_count": repeat_count},
+    )
+    hass.config_entries.entries.append(entry)
+
+    async def scenario():
+        await rf.async_send_command(
+            hass, TRANSMITTER, 0x123456, SomfyCommand.UP, 42
+        )
+        return _PRESS_AIR_TIME_S(
+            hass,
+            TRANSMITTER,
+            SomfyCommand.UP,
+            SomfyProtocol.RTS_56BIT,
+            3,
+        )
+
+    air_time = asyncio.run(scenario())
+    command = native_rf[0][1]
+    assert command.repeat_count == repeat_count
+    assert round(air_time, 3) == expected_air
+    assert round(rf._air_time_s(command), 3) == expected_air
+
+
+def test_explicit_repeat_count_overrides_entry(hass, native_rf):
+    """Un override explicite, y compris 0, prime sur l'option de l'entree."""
+    entry = FakeConfigEntry(
+        data={"transmitter_id": TRANSMITTER},
+        options={"repeat_count": 2},
+    )
+    hass.config_entries.entries.append(entry)
+
+    async def scenario():
+        await rf.async_send_command(
+            hass,
+            TRANSMITTER,
+            0x123456,
+            SomfyCommand.UP,
+            42,
+            repeat_count=0,
+        )
+        return _PRESS_AIR_TIME_S(
+            hass,
+            TRANSMITTER,
+            SomfyCommand.UP,
+            SomfyProtocol.RTS_56BIT,
+            3,
+            repeat_count=0,
+        )
+
+    air_time = asyncio.run(scenario())
+    assert native_rf[0][1].repeat_count == 0
+    assert round(air_time, 3) == 0.623
+
+
+def test_repeat_count_is_resolved_per_transmitter(hass):
+    """Deux transmetteurs peuvent avoir des options différentes."""
+    first = FakeConfigEntry(
+        entry_id="first",
+        data={"transmitter_id": "radio_frequency.first", "repeat_count": 0},
+    )
+    second = FakeConfigEntry(
+        entry_id="second",
+        data={"transmitter_id": "radio_frequency.second"},
+        options={"repeat_count": 1},
+    )
+    hass.config_entries.entries.extend([first, second])
+
+    assert rf.get_repeat_count(hass, "radio_frequency.first") == 0
+    assert rf.get_repeat_count(hass, "radio_frequency.second") == 1
+    assert rf.get_repeat_count(hass, "radio_frequency.missing") == 2
+
+
+def test_repeat_count_validation(hass):
+    """Seuls les entiers 0, 1 et 2 (ou leurs équivalents float) sont acceptés."""
+    assert rf.get_repeat_count(hass, "radio_frequency.missing") == 2
+    for value in (0, 1, 2, 0.0, 1.0, 2.0):
+        assert rf.validate_repeat_count(value) == int(value)
+    for value in (-1, 3, True, 1.5, "1", None):
+        with pytest.raises(ValueError):
+            rf.validate_repeat_count(value)
+
+
+def test_repeat_count_option_does_not_change_80bit(hass, native_rf):
+    """Le réglage transporteur ne modifie pas l'encodeur 80-bit déjà à 0."""
+    entry = FakeConfigEntry(
+        data={"transmitter_id": TRANSMITTER},
+        options={"repeat_count": 2},
+    )
+    hass.config_entries.entries.append(entry)
+
+    async def scenario():
+        await rf.async_send_command(
+            hass,
+            TRANSMITTER,
+            0x123456,
+            SomfyCommand.MY,
+            42,
+            protocol=SomfyProtocol.RTS_80BIT,
+            repeat_count=2,
+        )
+        default_air = _PRESS_AIR_TIME_S(
+            hass,
+            TRANSMITTER,
+            SomfyCommand.MY,
+            SomfyProtocol.RTS_80BIT,
+            3,
+        )
+        zero_air = _PRESS_AIR_TIME_S(
+            hass,
+            TRANSMITTER,
+            SomfyCommand.MY,
+            SomfyProtocol.RTS_80BIT,
+            3,
+            repeat_count=0,
+        )
+        return default_air, zero_air
+
+    default_air, zero_air = asyncio.run(scenario())
+    assert native_rf[0][1].repeat_count == 0
+    assert default_air == zero_air
