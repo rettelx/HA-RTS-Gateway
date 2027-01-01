@@ -523,6 +523,42 @@ def test_initial_pairing_uses_repeat_count_override(flow, fake_rf):
     asyncio.run(scenario())
 
 
+def test_initial_pairing_builds_native_command_with_override(hass, monkeypatch):
+    """Sans entree, l'override initial atteint le vrai objet RF natif."""
+    native_sent = []
+
+    async def capture_native(_hass, transmitter_id, command):
+        native_sent.append((transmitter_id, command))
+
+    monkeypatch.setattr(config_flow.rf, "rf_async_send_command", capture_native)
+    monkeypatch.setattr(
+        config_flow.rf, "get_transmitters", lambda _hass: [TRANSMITTER]
+    )
+
+    async def scenario():
+        flow = SomfyRTSConfigFlow()
+        flow.hass = hass
+        result = await flow.async_step_user(
+            {"transmitter_id": TRANSMITTER, "repeat_count": 0}
+        )
+        assert result["type"] == "menu"
+        assert hass.config_entries.entries == []
+
+        flow._pending_device = complete_device_input()
+        result = await flow.async_step_pair({})
+        assert result["step_id"] == "pair_result"
+        assert len(native_sent) == 1
+        transmitter_id, command = native_sent[0]
+        assert transmitter_id == TRANSMITTER
+        assert command.repeat_count == 0
+        assert round(config_flow.rf._air_time_s(command), 3) == 0.623
+
+        result = await flow.async_step_done(None)
+        assert result["data"]["repeat_count"] == 0
+
+    asyncio.run(scenario())
+
+
 def test_options_prog_uses_entry_repeat_count(hass, fake_rf, monkeypatch):
     """Les PROG du flow Options utilisent la valeur effective de l'entree."""
     async def scenario():
