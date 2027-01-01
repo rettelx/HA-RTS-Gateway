@@ -742,6 +742,49 @@ def test_options_flow(hass, fake_rf):
     asyncio.run(scenario())
 
 
+def test_repeat_count_forms_are_serializable(hass, fake_rf):
+    """Les formulaires repeat_count passent par le sérialiseur HA réel."""
+    import probatio
+    from homeassistant.helpers import config_validation as cv
+
+    async def scenario():
+        initial_flow = SomfyRTSConfigFlow()
+        initial_flow.hass = hass
+        initial = await initial_flow.async_step_user(None)
+        initial_fields = probatio.to_field_list(
+            initial["data_schema"], custom_serializer=cv.custom_serializer
+        )
+        assert isinstance(initial_fields, list)
+        assert {field["name"] for field in initial_fields} == {
+            "transmitter_id",
+            "repeat_count",
+        }
+
+        entry = FakeConfigEntry(
+            data={
+                "transmitter_id": TRANSMITTER,
+                "enable_rx": True,
+                "devices": [],
+                "sensors": [],
+            }
+        )
+        hass.config_entries.entries.append(entry)
+        options_flow = SomfyRTSOptionsFlow()
+        options_flow.hass = hass
+        options_flow.handler = entry.entry_id
+        general = await options_flow.async_step_general(None)
+        general_fields = probatio.to_field_list(
+            general["data_schema"], custom_serializer=cv.custom_serializer
+        )
+        assert isinstance(general_fields, list)
+        assert {field["name"] for field in general_fields} == {
+            "enable_rx",
+            "repeat_count",
+        }
+
+    asyncio.run(scenario())
+
+
 def test_options_noop_edit_does_not_request_reload(hass):
     """Une persistance sans changement n'arme pas le prochain reload."""
     async def scenario():

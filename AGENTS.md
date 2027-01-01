@@ -82,6 +82,7 @@ Files under `.esphome/`, `.venv/`, and other dependency directories are not proj
 - Read the code, its callers, and its tests before changing behavior.
 - Keep `translations/en.json`, `translations/fr.json`, `services.yaml`, and the documentation in sync when the interface changes.
 - Add a regression test for every logic or protocol fix. Use real HA objects when fakes would hide the behavior being tested.
+- Keep config-flow schemas serializable by HA's `probatio.to_field_list()`; do not put custom Python callables in `vol.All()` form fields. Run custom validation explicitly in the step's submission path and cover the form with the real HA serializer.
 - For the RTS codec, do not rely only on a round-trip through our own encoder: add independent vectors or a real capture, then validate on the relevant hardware.
 - Do not change RF timings solely because a source differs. Document the vector, capture, or hardware test that justifies the change.
 - Preserve existing uncommitted changes; inspect `git status` before any destructive operation.

@@ -639,11 +639,8 @@ class SomfyRTSConfigFlow(ConfigFlow, domain=DOMAIN):
                     ),
                     vol.Optional(
                         CONF_REPEAT_COUNT, default=self._repeat_count
-                    ): vol.All(
-                        selector.NumberSelector(
-                            selector.NumberSelectorConfig(min=0, max=2, step=1)
-                        ),
-                        rf.validate_repeat_count,
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=2, step=1)
                     ),
                 }
             ),
@@ -1209,11 +1206,8 @@ class SomfyRTSOptionsFlow(OptionsFlow):
                     vol.Optional(CONF_ENABLE_RX, default=current): bool,
                     vol.Optional(
                         CONF_REPEAT_COUNT, default=current_repeat_count
-                    ): vol.All(
-                        selector.NumberSelector(
-                            selector.NumberSelectorConfig(min=0, max=2, step=1)
-                        ),
-                        rf.validate_repeat_count,
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=2, step=1)
                     ),
                 }
             ),
