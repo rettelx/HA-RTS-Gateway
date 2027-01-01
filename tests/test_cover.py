@@ -672,6 +672,68 @@ def test_registry_lifecycle(hass):
     asyncio.run(scenario())
 
 
+def test_entity_id_change_rekeys_registry_and_allows_commands(
+    hass, fake_rf, no_timer
+):
+    """Le renommage in-place réindexe la cover sans figer ses commandes."""
+
+    async def scenario():
+        entity = build_cover(hass)
+        await entity.async_added_to_hass()
+
+        entity.entity_id = "cover.renamed"
+        entity.async_entity_id_changed("cover.test")
+
+        registry = entity._entry.runtime_data.entities
+        assert "cover.test" not in registry
+        assert registry["cover.renamed"] is entity
+
+        entity.async_write_ha_state.reset_mock()
+        await entity.async_open_cover()
+        assert fake_rf.sent[-1]["command"] == "UP"
+        assert entity.is_opening is True
+        assert entity.extra_state_attributes["last_command"] == "UP"
+        entity.async_write_ha_state.assert_called()
+
+        entity.async_write_ha_state.reset_mock()
+        await entity.async_close_cover()
+        assert fake_rf.sent[-1]["command"] == "DOWN"
+        assert entity.is_closing is True
+        assert entity.extra_state_attributes["last_command"] == "DOWN"
+        entity.async_write_ha_state.assert_called()
+
+    asyncio.run(scenario())
+
+
+def test_entity_id_change_preserves_active_movement(hass, fake_rf, no_timer):
+    """Le renommage in-place conserve l'estimateur et les timers du mouvement."""
+    async def scenario():
+        entity = build_cover(hass)
+        await entity.async_added_to_hass()
+        await entity.async_open_cover()
+
+        estimator = entity._position_estimator
+        started_at = estimator.started_at
+        cancel_timer = entity._cancel_timer
+        safety_cancel = entity._safety_cancel_timer
+        timers = list(no_timer)
+        assert timers
+
+        entity.entity_id = "cover.renamed"
+        entity.async_entity_id_changed("cover.test")
+
+        assert entity._removed is False
+        assert entity._position_estimator is estimator
+        assert estimator.is_moving is True
+        assert estimator.started_at == started_at
+        assert entity._cancel_timer is cancel_timer
+        assert entity._safety_cancel_timer is safety_cancel
+        assert no_timer == timers
+        assert all(not timer["cancelled"] for timer in timers)
+
+    asyncio.run(scenario())
+
+
 def test_rx_short_press_moves_lift(hass, monkeypatch):
     """Un appui court (peu de repetitions) = montee/descente."""
     monkeypatch.setattr(cover_module, "TILT_PRESS_END_S", 0.05)

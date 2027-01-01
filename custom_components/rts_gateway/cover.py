@@ -543,6 +543,15 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
             if self._is_one_button and direction in ("up", "down"):
                 self._last_one_button_direction = direction
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Re-key the runtime registry after an in-place entity ID change."""
+        super().async_entity_id_changed(old_entity_id)
+        registry = self._entry.runtime_data.entities
+        if registry.get(old_entity_id) is self:
+            registry.pop(old_entity_id)
+        registry[self.entity_id] = self
+
     async def async_will_remove_from_hass(self) -> None:
         """Unregister the entity."""
         self._removed = True  # in-flight callbacks stop at their next await

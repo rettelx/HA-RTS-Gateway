@@ -245,6 +245,59 @@ def test_light_will_remove_cancels_dim(hass, fake_rf, no_timer):
     asyncio.run(scenario())
 
 
+def test_light_entity_id_change_rekeys_registry_and_allows_commands(
+    hass, fake_rf
+):
+    """Le renommage in-place réindexe la light sans figer ses commandes."""
+    async def scenario():
+        light = build_light(hass)
+        await light.async_added_to_hass()
+
+        light.entity_id = "light.renamed"
+        light.async_entity_id_changed("light.test")
+
+        registry = light._entry.runtime_data.entities
+        assert "light.test" not in registry
+        assert registry["light.renamed"] is light
+
+        light.async_write_ha_state.reset_mock()
+        await light.async_turn_on()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert light.is_on is True
+        light.async_write_ha_state.assert_called()
+
+        light.async_write_ha_state.reset_mock()
+        await light.async_turn_off()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert light.is_on is False
+        light.async_write_ha_state.assert_called()
+
+    asyncio.run(scenario())
+
+
+def test_light_entity_id_change_preserves_active_dim(hass):
+    """Le renommage in-place n'annule pas le dimming en cours."""
+    async def scenario():
+        light = build_light(hass)
+        await light.async_added_to_hass()
+        task = asyncio.ensure_future(asyncio.sleep(50))
+        light._dim_task = task
+
+        try:
+            light.entity_id = "light.renamed"
+            light.async_entity_id_changed("light.test")
+            await asyncio.sleep(0)
+
+            assert light._dim_task is task
+            assert not task.done()
+        finally:
+            light._cancel_dim_task()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    asyncio.run(scenario())
+
+
 def test_step_dim_zero_delta_is_noop(hass, fake_rf, no_timer):
     """Aucun ecart de luminosite : aucune trame."""
     async def scenario():

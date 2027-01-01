@@ -123,6 +123,36 @@ def test_switch_restore_and_remove(hass):
     asyncio.run(scenario())
 
 
+def test_switch_entity_id_change_rekeys_registry_and_allows_commands(
+    hass, fake_rf
+):
+    """Le renommage in-place réindexe le switch sans figer ses commandes."""
+    async def scenario():
+        switch = build_switch(hass)
+        await switch.async_added_to_hass()
+
+        switch.entity_id = "switch.renamed"
+        switch.async_entity_id_changed("switch.test")
+
+        registry = switch._entry.runtime_data.entities
+        assert "switch.test" not in registry
+        assert registry["switch.renamed"] is switch
+
+        switch.async_write_ha_state.reset_mock()
+        await switch.async_turn_on()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert switch.is_on is True
+        switch.async_write_ha_state.assert_called()
+
+        switch.async_write_ha_state.reset_mock()
+        await switch.async_turn_off()
+        assert fake_rf.sent[-1]["command"] == "MY"
+        assert switch.is_on is False
+        switch.async_write_ha_state.assert_called()
+
+    asyncio.run(scenario())
+
+
 def test_rx_repeats_produce_a_single_toggle(hass):
     """Des trames RF repetees (meme rolling code) ne font qu'un appui.
 
