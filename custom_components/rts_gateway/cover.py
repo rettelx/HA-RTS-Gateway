@@ -779,7 +779,13 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
         # The per-transmitter lock holds the air TX_GAP_S past the burst:
         # align the snap with the moment the stop frame actually airs.
         min_air_s = (
-            rf.press_air_time_s(direction_command, self._protocol, frame_repeats)
+            rf.press_air_time_s(
+                self._hass,
+                self._transmitter_id,
+                direction_command,
+                self._protocol,
+                frame_repeats,
+            )
             + rf.TX_GAP_S
         )
         started_at = estimator.started_at
@@ -1119,6 +1125,8 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                         continue  # already there: no frame, no inter-burst wait
                     slot = (
                         rf.press_air_time_s(
+                            member._hass,
+                            member._transmitter_id,
                             SomfyCommand.UP,
                             member._protocol,
                             GROUP_MEMBER_FRAME_REPEATS,
@@ -1129,6 +1137,8 @@ class SomfyRTSCover(TransmitterAvailabilityMixin, CoverEntity, RestoreEntity):
                     # transmitter once it reaches its target.
                     stop_slot = (
                         rf.press_air_time_s(
+                            member._hass,
+                            member._transmitter_id,
                             SomfyCommand.STOP,
                             member._protocol,
                             DEFAULT_FRAME_REPEATS,

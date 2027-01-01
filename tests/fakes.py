@@ -295,6 +295,7 @@ class FakeRF:
         protocol=SomfyProtocol.RTS_56BIT,
         frame_repeats=3,
         step_size=DEFAULT_STEP_SIZE,
+        repeat_count=None,
     ):
         if rolling_code is None:
             from custom_components.rts_gateway.rolling_code import RollingCodeStore
@@ -314,6 +315,7 @@ class FakeRF:
                 "protocol": str(protocol),
                 "repeats": frame_repeats,
                 "step_size": step_size,
+                "repeat_count": repeat_count,
             }
         )
 

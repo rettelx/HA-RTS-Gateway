@@ -74,6 +74,7 @@ Files under `.esphome/`, `.venv/`, and other dependency directories are not proj
 - RX wheel steps scale cover/group/light estimates by `configured_delta × received_step / configured_step_size`, rounded with a minimum of one for a nonzero delta. Zero or an invalid configured size uses the configured delta. Do not apply this RX scaling to TX calculations.
 - `send_sensor_state` uses a dedicated declared virtual-sensor address, explicit wind/sun payload bits, native 56-bit button `0xE`, and no rolling-code counter. It updates local HA sensor state only; loopback is filtered and no automatic motor reaction is built in. Sensor pairing, RF compatibility, and motor reactions remain unvalidated. Address collisions with devices or other sensors stay rejected.
 - Validate addresses, codes, steps, repeats, commands, and protocol combinations before acquiring a counter. Repeats are limited to 0–50. Unknown TX commands raise `ValueError`; never restore the silent 80-bit fallback to MY. FLAG/SUN_FLAG/TOGGLE mappings are explicit and may have receiver-specific physical effects.
+- `repeat_count` is a per-config-entry outer-burst setting (one entry per transmitter), restricted to integers 0–2 with default 2; options override data. It applies only to 56-bit commands and never changes `frame_repeats`, which remains command-specific. The initial flow passes an explicit override before the entry exists. Every later transmission and `press_air_time_s()` call must resolve the same effective value so TX locks, loopback deadlines, stop timers, and group gaps stay aligned. Changing the transmitter resets the value to 2.
 
 ## Code style and change conventions
 
@@ -81,6 +82,7 @@ Files under `.esphome/`, `.venv/`, and other dependency directories are not proj
 - Read the code, its callers, and its tests before changing behavior.
 - Keep `translations/en.json`, `translations/fr.json`, `services.yaml`, and the documentation in sync when the interface changes.
 - Add a regression test for every logic or protocol fix. Use real HA objects when fakes would hide the behavior being tested.
+- Keep config-flow schemas serializable by HA's `probatio.to_field_list()`; do not put custom Python callables in `vol.All()` form fields. Run custom validation explicitly in the step's submission path and cover the form with the real HA serializer.
 - For the RTS codec, do not rely only on a round-trip through our own encoder: add independent vectors or a real capture, then validate on the relevant hardware.
 - Do not change RF timings solely because a source differs. Document the vector, capture, or hardware test that justifies the change.
 - Preserve existing uncommitted changes; inspect `git status` before any destructive operation.
@@ -106,6 +108,8 @@ Files under `.esphome/`, `.venv/`, and other dependency directories are not proj
 ## Hardware validation and references
 
 The README distinguishes features tested on hardware from features that are only implemented. Do not broaden that claim without evidence: 80-bit operation, lights/switches, sensors, tilt, one-button cycles, and one-button PROG pairing must not be declared hardware-validated based only on unit tests.
+
+The `repeat_count` option reduces RF redundancy and is not hardware-validated by unit tests. Validate normal commands and long PROG/group pairing on each transmitter class. In particular, `repeat_count=0` does not guarantee that long RM4 Pro packets are accepted.
 
 The local 80-bit encoder retains fixed key `0xA7` and 12/14 sync pulses. Independent byte-exact UP/STOP vectors verify its frame bytes and the corrected logical STOP extension `0xF1`; they are not RF acceptance captures. The reference's derived keys and 12/6 active-repeat path remain divergent. Do not change keys, syncs, or timings without independent vectors and appropriate hardware validation.
 

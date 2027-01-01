@@ -98,6 +98,7 @@ CONF_NAME = "name"
 CONF_ADDRESS = "address"
 CONF_DEVICE_TYPE = "device_type"
 CONF_TRANSMITTER_ID = "transmitter_id"
+CONF_REPEAT_COUNT = "repeat_count"
 CONF_OPEN_TIME_MS = "open_time_ms"
 CONF_CLOSE_TIME_MS = "close_time_ms"
 CONF_ENABLE_RX = "enable_rx"
@@ -127,6 +128,7 @@ DEFAULT_OPEN_TIME_MS = 20000
 DEFAULT_CLOSE_TIME_MS = 20000
 DEFAULT_ENABLE_RX = True
 DEFAULT_FRAME_REPEATS = 3
+DEFAULT_REPEAT_COUNT = 2
 # 80-bit step wheel defaults
 DEFAULT_STEP_SIZE = 100
 # Full tilt travel time for a timed tilt motor
